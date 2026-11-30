@@ -215,6 +215,7 @@ app/
     PokemonCardIndex.tsx  # Pokemon catalog tab of the Card Index (create/edit/merge/link attach/curator flags; create AND edit state edition + finish as typed axes)
     PokemonCuratorFlags.tsx # Shared JP-exclusive / Cute flag switches, row chips, and RPC writer (Card Detail Modal + Card Index)
     PokemonMatchesTab.tsx # Pokemon match-memory manager (pokemon_card_matches)
+    MtgMatchesTab.tsx     # MTG match-memory list and forget (mtg_card_matches); docs/card_index_matches.md
     PriceEvidenceBadge.tsx # Independent semantic price evidence for image-curation candidates
     PurchasePlannerView.tsx # Pre-order card plan, customer assignments, backups, coverage, and readiness review
     ReachOutView.tsx      # Customers who want cards currently in stock (customer_reachout_v)
@@ -321,6 +322,7 @@ lib/
     server.ts             # Server-side Supabase client (cookie-based)
     middleware.ts          # Session refresh middleware
     select-all.ts         # Paged reads that survive the PostgREST row cap (selectAll / selectAllByIds)
+    select-distinct.ts    # A column's distinct values, one request per value, so a chip list survives the row cap
   upload-card-image.ts    # Deferred-until-save card image upload to Supabase Storage
   use-fx-rate.ts          # Live FX default from the exchange_rates table (rate to USD)
   use-saving.ts           # Standard saving flag + error surfacing for mutations
@@ -440,6 +442,7 @@ Rules:
   It truncates *and* it overflows the URL. Express it as a server-side `!inner` join instead (see the platform chip gates in `PokemonCardIndex` / `MtgCardIndex` / `CardIndexView`).
   This shape is the nastiest variant: the truncated read is an *input* to the next query, so the page and its `count` agree with each other and the UI looks internally consistent while being ~97% wrong.
 - `.limit(n)` with `n` > 1000 is a fiction; PostgREST clamps it. `.limit(1000)` is worse, because a full page and a truncated page are then byte-identical.
+- A list of a column's distinct values (filter chips) is the same trap: reading the column and de-duplicating it sees only the first 1000 rows. Use `selectDistinct` (`lib/supabase/select-distinct.ts`), which walks the values one row at a time. The Pokemon match-memory source chips read 1000 of 36,204 rows and left `snkrdunk` off the list until 2026-11-29.
 - Do **not** assume the cap's value in code. It is a server-side dial we cannot read from the client, and hardcoding it means a lowered cap silently reintroduces the bug. `selectAll` advances by rows actually returned and stops only on an empty page, so it is correct for any cap.
 
 Prior incidents, both silent: the match-review queue fetched 2,907 anchor rows for a 500-card page and rendered 61% of the page as if those cards had **no** external links (a curator would create a duplicate of a card that already exists); the Collectr import chunked by 200 card_numbers, which fan out to thousands of defs, so a truncated candidate list made the matcher fall through to `cands[0]` and write the **wrong** card_id into lot lines.

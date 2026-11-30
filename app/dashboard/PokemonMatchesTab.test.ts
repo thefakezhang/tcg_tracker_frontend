@@ -7,13 +7,15 @@ vi.mock("@/lib/supabase/client", () => ({ createClient: mocks.createClient }));
 import { fetchMatches, fetchSources } from "./PokemonMatchesTab";
 import { POKEMON_INDEX_MATCH_VIEW } from "./pokemon-index-visibility";
 
-const queryMethods = ["select", "eq", "or", "order", "limit"] as const;
+const queryMethods = ["select", "eq", "or", "order", "limit", "not", "gt"] as const;
 
 function queryBuilder(result: unknown) {
   const builder = {
     select: vi.fn(),
     eq: vi.fn(),
     or: vi.fn(),
+    not: vi.fn(),
+    gt: vi.fn(),
     order: vi.fn(),
     limit: vi.fn(),
     then: (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) =>

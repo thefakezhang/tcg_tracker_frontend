@@ -9,6 +9,8 @@ import { useDebouncedValue } from "./use-card-data";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { POKEMON_INDEX_MATCH_VIEW } from "./pokemon-index-visibility";
+import { selectDistinct } from "@/lib/supabase/select-distinct";
+import { uidOrParts } from "@/lib/card-search";
 
 // Pokemon match memory (docs/match_memory.md).
 //
@@ -44,37 +46,47 @@ interface CardMatch {
   target: CardTarget | null;
 }
 
-export async function fetchMatches(search: string, source: string): Promise<CardMatch[]> {
+export const POKEMON_MATCH_LIMIT = 300;
+
+export async function fetchMatches(search: string, source: string): Promise<{ matches: CardMatch[]; total: number }> {
   const supabase = createClient();
   let q = supabase
     .from(POKEMON_INDEX_MATCH_VIEW)
     .select(
       "alias_id, source, regional_name, set_code, card_number, misc_info, language, card_uid, note, updated_at, target",
+      { count: "exact" },
     )
     .order("regional_name")
-    .limit(300);
+    .limit(POKEMON_MATCH_LIMIT);
   if (source) q = q.eq("source", source);
   const s = search.trim();
   if (s) {
-    const safe = s.replace(/[%,]/g, " ");
-    q = q.or(`regional_name.ilike.%${safe}%,set_code.ilike.%${safe}%,card_number.ilike.%${safe}%`);
+    // Commas and parentheses delimit PostgREST's or() syntax. A card uid (full,
+    // or the 8-hex prefix the Card Index shows) lists every row routing to it.
+    const safe = s.replace(/[%,()]/g, " ");
+    q = q.or(
+      [
+        `regional_name.ilike.%${safe}%`,
+        `set_code.ilike.%${safe}%`,
+        `card_number.ilike.%${safe}%`,
+        ...uidOrParts(s, "card_uid"),
+      ].join(","),
+    );
   }
-  const { data, error } = await q;
+  const { data, error, count } = await q;
   if (error) throw error;
-  return (data ?? []) as unknown as CardMatch[];
+  const matches = (data ?? []) as unknown as CardMatch[];
+  return { matches, total: Math.max(count ?? 0, matches.length) };
 }
 
 // The source list drives the filter chips. Fetched separately from the rows so
 // filtering to one source does not collapse the chip row to that single source.
+// It walks the distinct values rather than reading the column: the view holds
+// 36,204 rows, and a read of the column stops at the 1000-row cap, which left
+// every source whose rows sorted past it off the chip row.
 export async function fetchSources(): Promise<string[]> {
-  const { data, error } = await createClient()
-    .from(POKEMON_INDEX_MATCH_VIEW)
-    .select("source")
-    .limit(5000);
-  if (error) throw error;
-  const seen = new Set<string>();
-  for (const r of (data ?? []) as { source: string }[]) if (r.source) seen.add(r.source);
-  return [...seen].sort();
+  const supabase = createClient();
+  return selectDistinct(() => supabase.from(POKEMON_INDEX_MATCH_VIEW).select("source"), "source");
 }
 
 const BLANK = {
@@ -103,7 +115,8 @@ export default function PokemonMatchesTab() {
     () => fetchMatches(debounced, source),
   );
   const { data: sourceData, retry: retrySources } = useSupabaseQuery(["pokemon-match-sources"], fetchSources);
-  const matches = useMemo(() => data ?? [], [data]);
+  const matches = useMemo(() => data?.matches ?? [], [data]);
+  const total = data?.total ?? 0;
   const sources = sourceData ?? [];
 
   const [form, setForm] = useState({ ...BLANK });
@@ -157,7 +170,9 @@ export default function PokemonMatchesTab() {
       <div className="flex items-center justify-between gap-4">
         {!isLoading && (
           <span className="text-sm text-muted-foreground">
-            {t("matches.count").replace("{n}", String(matches.length))}
+            {matches.length < total
+              ? t("matches.countOf", { shown: matches.length.toLocaleString(), total: total.toLocaleString() })
+              : t("matches.count", { n: total.toLocaleString() })}
           </span>
         )}
         <div className="relative w-72">

@@ -20,6 +20,7 @@ import { MultiSelectFilter } from "@/components/ui/multi-select-filter";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import MtgAliasesTab from "./MtgAliasesTab";
+import MtgMatchesTab from "./MtgMatchesTab";
 
 // Card Index editor for mtg. Mirrors the pokemon-singles surface over the
 // card_index_*_mtg_* RPCs (000126). mtg identity is split: the durable card_uid +
@@ -137,18 +138,21 @@ async function fetchIndex(
 
 export default function MtgCardIndex() {
   const { t } = useTranslation();
-  const [tab, setTab] = useState<"cards" | "aliases">("cards");
+  const [tab, setTab] = useState<"cards" | "matches" | "aliases">("cards");
   return (
-    <div className="space-y-4">
-      <div className="flex gap-1">
+    <div className="min-w-0 space-y-4">
+      <div className="flex flex-wrap gap-1">
         <Button size="sm" variant={tab === "cards" ? "default" : "outline"} onClick={() => setTab("cards")}>
           {t("cardIndex.tabCards")}
+        </Button>
+        <Button size="sm" variant={tab === "matches" ? "default" : "outline"} onClick={() => setTab("matches")}>
+          {t("cardIndex.tabMatches")}
         </Button>
         <Button size="sm" variant={tab === "aliases" ? "default" : "outline"} onClick={() => setTab("aliases")}>
           {t("cardIndex.tabAliases")}
         </Button>
       </div>
-      {tab === "cards" ? <MtgCardsTab /> : <MtgAliasesTab />}
+      {tab === "cards" ? <MtgCardsTab /> : tab === "matches" ? <MtgMatchesTab /> : <MtgAliasesTab />}
     </div>
   );
 }
