@@ -12,6 +12,15 @@ export interface SingleLotLineRow {
   qty_remaining?: number | null;
 }
 
+// What tells one MTG catalog row from another that shares its name, set and
+// number: an English and a Japanese copy, and the foil of each, are separate
+// rows (MtgPrintingBadges). Absent for Pokemon, whose variant label says it.
+export interface MtgLinePrinting {
+  language: string | null;
+  is_foil: boolean | null;
+  foil_type: string | null;
+}
+
 export interface SingleLotLineDefinition {
   regionalName: string;
   englishName: string | null;
@@ -20,6 +29,9 @@ export interface SingleLotLineDefinition {
   // The composed variant label (cardVariant), not the stored misc_info.
   variantLabel: string | null;
   imageUrl: string | null;
+  // The durable card_uid, shown as the Card Index's 8-hex prefix.
+  uid: string | null;
+  mtg?: MtgLinePrinting | null;
 }
 
 export interface SealedLotLineRow {
@@ -40,6 +52,8 @@ export interface SealedLotLineDefinition {
   name: string;
   setCode: string;
   imageUrl: string | null;
+  // The durable product_uid.
+  uid: string | null;
 }
 
 export interface SealedLotLineInput {
@@ -100,6 +114,8 @@ export function mapSingleLotLine(
     cardNumber: definition?.cardNumber ?? null,
     variantLabel: definition?.variantLabel ?? null,
     imageUrl: definition?.imageUrl ?? null,
+    uid: definition?.uid ?? null,
+    mtg: definition?.mtg ?? null,
   };
 }
 
@@ -129,5 +145,7 @@ export function mapSealedLotLine(
     cardNumber: null,
     variantLabel: null,
     imageUrl: definition?.imageUrl ?? null,
+    uid: definition?.uid ?? null,
+    mtg: null,
   };
 }

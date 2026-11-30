@@ -30,6 +30,35 @@ describe("saved lot-line grade round trip", () => {
   });
 });
 
+describe("lot-line catalog identity", () => {
+  const row = {
+    line_id: 7, card_id: 378362, condition_id: 1, psa_grade: 0, quantity: 1,
+    price_override_usd: null, allocated_cost_usd: 0,
+  };
+
+  it("carries an MTG line's uid and printing from its definition", () => {
+    const line = mapSingleLotLine(row, "mtg_lot_lines", {
+      regionalName: "RHYSTIC STUDY", englishName: null, setCode: "WOT", cardNumber: "25",
+      variantLabel: null, imageUrl: null, uid: "22f6072c-0000-4000-8000-000000000004",
+      mtg: { language: "jp", is_foil: true, foil_type: "STANDARD" },
+    });
+    expect(line).toMatchObject({
+      uid: "22f6072c-0000-4000-8000-000000000004",
+      mtg: { language: "jp", is_foil: true, foil_type: "STANDARD" },
+    });
+  });
+
+  it("leaves identity empty when the definition did not load", () => {
+    expect(mapSingleLotLine(row, "mtg_lot_lines")).toMatchObject({ regionalName: "#378362", uid: null, mtg: null });
+    const sealed = mapSealedLotLine(
+      { line_id: 1, product_id: 42, sealed_condition: "shrink", variant_edition: "1ed", quantity: 1, price_override_usd: null, allocated_cost_usd: 0 },
+      "pokemon_sealed_lot_lines",
+      { name: "Box", setCode: "SV1", imageUrl: null, uid: "0c4a1e2f-0000-4000-8000-000000000005" },
+    );
+    expect(sealed).toMatchObject({ uid: "0c4a1e2f-0000-4000-8000-000000000005", mtg: null });
+  });
+});
+
 describe("saved sealed lot-line round trip", () => {
   it("preserves selection axes from insert through reload mapping", () => {
     const insert = sealedLotLineInsert({

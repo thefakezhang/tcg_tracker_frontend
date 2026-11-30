@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LanguageProvider } from "../LanguageContext";
 import LotManager from "./LotManager";
@@ -53,8 +53,25 @@ function hold(table: string, lotId: number | null, method = "GET") {
   held.push(read);
   return read;
 }
+// One MTG printing's four catalog rows (Rhystic Study, WOT 25, as on cloud):
+// they share a name, set and number and differ only in language and finish.
+const rhystic = [
+  { card_id: 378364, card_uid: "371aa70b-0000-4000-8000-000000000001", language: "en", is_foil: false },
+  { card_id: 378361, card_uid: "f800f461-0000-4000-8000-000000000002", language: "en", is_foil: true },
+  { card_id: 378363, card_uid: "d6e0a842-0000-4000-8000-000000000003", language: "jp", is_foil: false },
+  { card_id: 378362, card_uid: "22f6072c-0000-4000-8000-000000000004", language: "jp", is_foil: true },
+].map((c) => ({
+  ...c, regional_name: "RHYSTIC STUDY", set_code: "WOT", card_number: "25",
+  misc_info: "UNKNOWN", foil_type: "STANDARD", image_url: null,
+}));
+let mtgLines: unknown[] = [];
 function rowsFor(table: string, lotId: number | null, url: URL): unknown[] {
   if (table === "acquisition_lots") return lots;
+  if (table === "mtg_card_definitions_v") {
+    const ids = url.searchParams.get("card_id");
+    return ids == null ? rhystic : rhystic.filter((c) => ids.includes(String(c.card_id)));
+  }
+  if (table === "mtg_lot_lines") return lotId === 1 ? mtgLines : [];
   if (table === "conditions") return [{ condition_id: 1, code: "NM", display_name: "Near Mint" }];
   if (table === "pokemon_card_definitions") {
     const ids = url.searchParams.get("card_id") ?? "";
@@ -75,7 +92,7 @@ function rowsFor(table: string, lotId: number | null, url: URL): unknown[] {
 }
 
 beforeEach(() => {
-  requests.length = 0; held.length = 0;
+  requests.length = 0; held.length = 0; mtgLines = [];
   lots.sort((a, b) => b.lot_id - a.lot_id).forEach((lot) => { lot.lines_imported = true; });
   mocks.refresh.mockReset().mockResolvedValue(undefined);
   mocks.fetch.mockReset().mockImplementation((input: string, init?: RequestInit) => {
@@ -292,6 +309,45 @@ describe("LotManager selection lifecycle", () => {
     expect((screen.getAllByPlaceholderText("Note").at(-1) as HTMLInputElement).value).toBe(switchLot ? "Current B note" : "");
   });
 
+});
+
+describe("MTG printing identity in the lot workspace", () => {
+  it("tells an MTG printing's EN, JP and foil copies apart in the add-card search", async () => {
+    lots.find((lot) => lot.lot_id === 1)!.lines_imported = false;
+    mount();
+    await screen.findByText("Card A");
+    fireEvent.change(screen.getByRole("combobox", { name: "Item type" }), { target: { value: "mtg" } });
+    fireEvent.change(screen.getByPlaceholderText("Search cards or sealed products to add..."), { target: { value: "rhystic" } });
+    const uids = await screen.findAllByTestId("lot-search-uid");
+    expect(uids.map((u) => u.textContent)).toEqual(["371aa70b", "f800f461", "d6e0a842", "22f6072c"]);
+    const hits = uids.map((u) => u.closest("button")!);
+    const printing = hits.map((hit) => [
+      within(hit).getByTestId("mtg-language-badge").textContent,
+      within(hit).queryByTestId("mtg-foil-badge") != null,
+    ]);
+    expect(printing).toEqual([["EN", false], ["EN", true], ["JP", false], ["JP", true]]);
+    // misc_info's UNKNOWN sentinel never renders as a variant.
+    expect(hits.every((hit) => !hit.textContent!.includes("UNKNOWN"))).toBe(true);
+    const search = mocks.fetch.mock.calls
+      .map(([input]) => new URL(input))
+      .find((u) => u.pathname.endsWith("/mtg_card_definitions_v") && !u.searchParams.has("card_id"))!;
+    expect(search.searchParams.get("select")!.split(",").map((c) => c.trim())).toEqual(
+      expect.arrayContaining(["card_uid", "misc_info", "language", "is_foil", "foil_type"]),
+    );
+  });
+
+  it("shows an MTG lot line's language, finish and uid", async () => {
+    mtgLines = [{ ...line(1), line_id: 7, card_id: 378362 }];
+    mount();
+    const chip = await screen.findByRole("button", { name: /^22f6072c/ });
+    const row = chip.closest("tr")!;
+    expect(within(row).getByText(/RHYSTIC STUDY/)).not.toBeNull();
+    expect(within(row).getByTestId("mtg-language-badge").textContent).toBe("JP");
+    expect(within(row).queryByTestId("mtg-foil-badge")).not.toBeNull();
+    // The Pokemon line has no catalog uid in this fixture, so it gets no chip.
+    const pokemonRow = screen.getByText(/Card A/).closest("tr")!;
+    expect(within(pokemonRow).queryByTestId("mtg-language-badge")).toBeNull();
+  });
 });
 
 describe("optional ROI read cancellation", () => {

@@ -38,9 +38,13 @@ import {
   mapSealedLotLine,
   mapSingleLotLine,
   sealedLotLineInsert,
+  type MtgLinePrinting,
   type SealedLotLineRow,
+  type SingleLotLineDefinition,
   type SingleLotLineRow,
 } from "./lot-line-model";
+import { MtgPrintingBadges } from "../MtgPrintingBadges";
+import { UidChip } from "../UidChip";
 import { buildSaleLotRequestShape, type SaleLotItemInput } from "./sale-lot-model";
 import {
   fetchRoiLines, rollupRoi, roiLineKeyFromTable, formatRoiPct, roiToneClass,
@@ -55,6 +59,28 @@ import { formatUsd } from "@/lib/money";
 import { formatDate } from "@/lib/dates";
 type CardGame = "pokemon" | "mtg";
 type LotItemCatalog = CardGame | "pokemon_sealed";
+
+// An MTG catalog row is one (language, finish) variant of a printing, so rows
+// sharing a name, set and number differ only in these columns and misc_info.
+// Every MTG read in the lot workspace selects them, or its rows look identical.
+const MTG_LOT_PRINTING_COLS = "misc_info, language, is_foil, foil_type";
+
+function mtgLinePrinting(row: Partial<MtgLinePrinting>): MtgLinePrinting {
+  return { language: row.language ?? null, is_foil: row.is_foil ?? null, foil_type: row.foil_type ?? null };
+}
+
+// A lot line's printing badges and uid, on a line of their own: beside the
+// name they squeezed it, and beside the set and number they squeezed those, in
+// a phone grid tile 150px wide.
+function LotLineIdentity({ line }: { line: { mtg?: MtgLinePrinting | null; uid: string | null } }) {
+  if (!line.mtg && !line.uid) return null;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-1">
+      {line.mtg && <MtgPrintingBadges card={line.mtg} />}
+      <UidChip uid={line.uid} />
+    </div>
+  );
+}
 type Leg = "import" | "export";
 
 interface Lot {
@@ -128,6 +154,9 @@ interface LotLine {
   // The composed variant label (cardVariant), not the stored misc_info.
   variantLabel: string | null;
   imageUrl: string | null;
+  // card_uid, or product_uid for sealed.
+  uid: string | null;
+  mtg?: MtgLinePrinting | null;
 }
 
 const LINE_TABLE: Record<CardGame, string> = {
@@ -381,18 +410,22 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
       if (rows.length === 0) continue;
       const nameTable = game === "pokemon" ? "pokemon_card_definitions" : "mtg_card_definitions_v";
       const cols = game === "pokemon"
-        ? `card_id, regional_name, english_name, set_code, card_number, ${POKEMON_VARIANT_COLS}, image_url`
-        : "card_id, regional_name, set_code, card_number, image_url";
+        ? `card_id, card_uid, regional_name, english_name, set_code, card_number, ${POKEMON_VARIANT_COLS}, image_url`
+        : `card_id, card_uid, regional_name, set_code, card_number, image_url, ${MTG_LOT_PRINTING_COLS}`;
       // Def lookup is 1 row per id, but a big lot's id list would overflow the
       // .in() URL and a >1000 result would truncate; chunk + page it.
-      const defs = await selectAllByIds<{ card_id: number; regional_name: string; english_name?: string | null; set_code: string; card_number: string | null; image_url: string | null } & PokemonVariantProjection>(
+      const defs = await selectAllByIds<{ card_id: number; card_uid: string | null; regional_name: string; english_name?: string | null; set_code: string; card_number: string | null; image_url: string | null } & PokemonVariantProjection & Partial<MtgLinePrinting>>(
         rows.map((r) => r.card_id),
         ["card_id"],
         (chunk) => lotQuery(signal, () => supabase.from(nameTable).select(cols).in("card_id", chunk)),
       );
-      const defMap = new Map<number, { regionalName: string; englishName: string | null; setCode: string; cardNumber: string | null; variantLabel: string | null; imageUrl: string | null }>();
+      const defMap = new Map<number, SingleLotLineDefinition>();
       for (const d of defs) {
-        defMap.set(d.card_id, { regionalName: d.regional_name, englishName: d.english_name ?? null, setCode: d.set_code, cardNumber: d.card_number, variantLabel: cardVariant(d), imageUrl: d.image_url });
+        defMap.set(d.card_id, {
+          regionalName: d.regional_name, englishName: d.english_name ?? null, setCode: d.set_code, cardNumber: d.card_number,
+          variantLabel: cardVariant(d), imageUrl: d.image_url, uid: d.card_uid ?? null,
+          mtg: game === "mtg" ? mtgLinePrinting(d) : null,
+        });
       }
       for (const r of rows) {
         const d = defMap.get(r.card_id);
@@ -404,14 +437,14 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
       ["line_id"],
     );
     if (srows.length > 0) {
-      const prods = await selectAllByIds<{ product_id: number; name: string; set_code: string; image_url: string | null }>(
+      const prods = await selectAllByIds<{ product_id: number; product_uid: string | null; name: string; set_code: string; image_url: string | null }>(
         srows.map((r) => r.product_id),
         ["product_id"],
-        (chunk) => lotQuery(signal, () => supabase.from("pokemon_sealed_products").select("product_id, name, set_code, image_url").in("product_id", chunk)),
+        (chunk) => lotQuery(signal, () => supabase.from("pokemon_sealed_products").select("product_id, product_uid, name, set_code, image_url").in("product_id", chunk)),
       );
-      const pMap = new Map<number, { name: string; setCode: string; imageUrl: string | null }>();
+      const pMap = new Map<number, { name: string; setCode: string; imageUrl: string | null; uid: string | null }>();
       for (const p of prods) {
-        pMap.set(p.product_id, { name: p.name, setCode: p.set_code, imageUrl: p.image_url });
+        pMap.set(p.product_id, { name: p.name, setCode: p.set_code, imageUrl: p.image_url, uid: p.product_uid ?? null });
       }
       for (const r of srows) {
         const p = pMap.get(r.product_id);
@@ -674,6 +707,9 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
     sealed_condition?: string;
     variant_edition?: string;
     product_type?: string | null;
+    // card_uid, or product_uid for sealed: what a pasted uid search matches.
+    uid: string | null;
+    mtg?: MtgLinePrinting | null;
   }
   const [searchResults, setSearchResults] = useState<SearchHit[]>([]);
   const dSearch = useDebouncedValue(search, 300);
@@ -691,37 +727,43 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
       if (searchGame === "pokemon") {
         const extIds = await externalIdMatches(supabase, "pokemon_external_identifiers", "card_id", s);
         let q = supabase.from("pokemon_card_definitions")
-          .select(`card_id, regional_name, english_name, set_code, card_number, ${POKEMON_VARIANT_COLS}, image_url`);
+          .select(`card_id, card_uid, regional_name, english_name, set_code, card_number, ${POKEMON_VARIANT_COLS}, image_url`);
         for (const f of smartSearchFilters(
           s,
           ["regional_name", "english_name", "set_code", "card_number", "misc_info"],
           "card_uid", "card_id", extIds, pokemonVariantSearchFilters,
         )) q = q.or(f);
         const { data } = await q.limit(25).abortSignal(ac.signal);
-        hits = ((data as Array<Omit<SearchHit, "kind" | "item_id"> & { card_id: number }>) ?? [])
-          .map(({ card_id, ...row }) => ({ ...row, kind: "single", item_id: card_id }));
+        hits = ((data as Array<Omit<SearchHit, "kind" | "item_id" | "uid"> & { card_id: number; card_uid: string | null }>) ?? [])
+          .map(({ card_id, card_uid, ...row }) => ({ ...row, kind: "single", item_id: card_id, uid: card_uid }));
       } else if (searchGame === "mtg") {
         const extIds = await externalIdMatches(supabase, "mtg_external_identifiers", "card_id", s);
         let q = supabase.from("mtg_card_definitions_v")
-          .select("card_id, regional_name, set_code, card_number, image_url");
+          .select(`card_id, card_uid, regional_name, set_code, card_number, image_url, ${MTG_LOT_PRINTING_COLS}`);
         for (const f of smartSearchFilters(
           s,
           ["regional_name", "local_name", "set_code", "card_number", "misc_info"],
           "card_uid", "card_id", extIds,
         )) q = q.or(f);
         const { data } = await q.limit(25).abortSignal(ac.signal);
-        hits = ((data as Array<{ card_id: number; regional_name: string; set_code: string; card_number: string | null; image_url: string | null }>) ?? [])
-          .map(({ card_id, ...row }) => ({
-            ...row,
+        hits = ((data as Array<{ card_id: number; card_uid: string | null; regional_name: string; set_code: string; card_number: string | null; image_url: string | null; misc_info: string | null } & Partial<MtgLinePrinting>>) ?? [])
+          .map((row) => ({
             kind: "single",
-            item_id: card_id,
+            item_id: row.card_id,
+            regional_name: row.regional_name,
             english_name: null,
-            misc_info: null,
+            set_code: row.set_code,
+            card_number: row.card_number,
+            // MTG has no typed variant axes; misc_info is its label.
+            misc_info: row.misc_info,
+            image_url: row.image_url,
+            uid: row.card_uid,
+            mtg: mtgLinePrinting(row),
           }));
       } else {
         const extIds = await externalIdMatches(supabase, "pokemon_sealed_external_identifiers", "product_id", s);
         let q = supabase.from("pokemon_sealed_products")
-          .select("product_id, name, english_name, set_code, misc_info, sealed_condition, variant_edition, product_type, image_url");
+          .select("product_id, product_uid, name, english_name, set_code, misc_info, sealed_condition, variant_edition, product_type, image_url");
         for (const f of smartSearchFilters(
           s,
           ["name", "english_name", "set_code", "misc_info"],
@@ -730,6 +772,7 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
         const { data } = await q.limit(25).abortSignal(ac.signal);
         hits = ((data as Array<{
           product_id: number;
+          product_uid: string | null;
           name: string;
           english_name: string | null;
           set_code: string;
@@ -738,12 +781,13 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
           variant_edition: string;
           product_type: string | null;
           image_url: string | null;
-        }>) ?? []).map(({ product_id, name, ...row }) => ({
+        }>) ?? []).map(({ product_id, product_uid, name, ...row }) => ({
           ...row,
           kind: "sealed",
           item_id: product_id,
           regional_name: name,
           card_number: null,
+          uid: product_uid,
         }));
       }
       // A superseded run (the term changed under us) must not clobber the newer
@@ -1361,12 +1405,27 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
                           <ImageOff className="size-3.5 text-muted-foreground" />
                         </span>
                       )}
-                      <span className="min-w-0 flex-1 truncate">
-                        {getCardDisplayName({ regional_name: r.regional_name, english_name: r.english_name }, language)}
-                        {" · "}
-                        {r.kind === "sealed"
-                          ? [r.set_code, r.product_type, `${r.sealed_condition}/${r.variant_edition}`].filter(Boolean).join(" · ")
-                          : cardMeta(r.set_code, r.card_number, r)}
+                      {/* Rows sharing a name, set and number (an MTG printing's
+                          EN, JP and foil copies) differ only in the badges, the
+                          variant and the uid, so those get the second line to
+                          themselves and only the shared set and number may
+                          truncate. The uid is plain text, not a UidChip,
+                          because a button cannot nest in this one. */}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate">
+                          {getCardDisplayName({ regional_name: r.regional_name, english_name: r.english_name }, language)}
+                        </span>
+                        <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                          {r.mtg && <MtgPrintingBadges card={r.mtg} />}
+                          <span className="truncate">
+                            {r.kind === "sealed"
+                              ? [r.set_code, r.product_type, `${r.sealed_condition}/${r.variant_edition}`].filter(Boolean).join(" · ")
+                              : cardMeta(r.set_code, r.card_number, r)}
+                          </span>
+                          {r.uid && (
+                            <span className="shrink-0 font-mono" data-testid="lot-search-uid">{r.uid.slice(0, 8)}</span>
+                          )}
+                        </span>
                       </span>
                       <Plus className="size-4 shrink-0" />
                     </button>
@@ -1422,6 +1481,7 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
                     <div className="truncate text-xs text-muted-foreground">
                       {ln.kind === "sealed" ? `${ln.setCode} · ${ln.sealedLabel}` : `${cardMeta(ln.setCode, ln.cardNumber, ln.variantLabel)} · ${lotLineGradeLabel(ln.psa_grade ?? 0)}`}
                     </div>
+                    <LotLineIdentity line={ln} />
                     <div className="flex items-center justify-between gap-1 text-xs">
                       <span>×{ln.quantity}</span>
                       <span className="text-right font-medium">
@@ -1495,6 +1555,7 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
                 <TableRow key={`${ln.table}-${ln.line_id}`}>
                   <TableCell className="max-w-[280px]">
                     <div className="truncate">{lineLabel(ln)} <span className="text-muted-foreground">· {ln.kind === "sealed" ? `${ln.setCode} · ${ln.sealedLabel}` : cardMeta(ln.setCode, ln.cardNumber, ln.variantLabel)}</span></div>
+                    <LotLineIdentity line={ln} />
                     {lot.lines_imported && (
                       <ConsignmentControl game={gameForLine(ln)} lineId={ln.line_id} qtyRemaining={ln.qty_remaining} />
                     )}
@@ -1706,9 +1767,12 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
                 <div key={cartKey(c.line)} className="flex items-center gap-2 rounded-md border p-2 text-sm">
                   <div className="min-w-0 flex-1">
                     <div className="truncate">{lineLabel(c.line)}</div>
-                    <div className="text-[11px] text-muted-foreground">
-                      {c.line.kind === "sealed" ? `${c.line.setCode} · ${c.line.sealedLabel}` : cardMeta(c.line.setCode, c.line.cardNumber, c.line.variantLabel)}
-                      {" · "}{t("trips.sellRemaining", { n: c.line.qty_remaining ?? 0 })}
+                    <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+                      {c.line.mtg && <MtgPrintingBadges card={c.line.mtg} />}
+                      <span className="truncate">
+                        {c.line.kind === "sealed" ? `${c.line.setCode} · ${c.line.sealedLabel}` : cardMeta(c.line.setCode, c.line.cardNumber, c.line.variantLabel)}
+                        {" · "}{t("trips.sellRemaining", { n: c.line.qty_remaining ?? 0 })}
+                      </span>
                     </div>
                   </div>
                   <Input type="number" min={1} max={c.line.qty_remaining ?? 1} value={c.qty}
