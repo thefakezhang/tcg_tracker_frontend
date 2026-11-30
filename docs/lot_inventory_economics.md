@@ -48,6 +48,12 @@ Single-card searches keep a grade selector where `0` is raw and `1` through `10`
 The selected grade is written with the lot line and remains editable until finalization.
 Sealed lines preserve `product_id`, sealed condition, and edition.
 
+Every search result and every lot line shows its catalog uid (`card_uid`, or `product_uid` for sealed) as the Card Index's 8-hex prefix, which is also what the search box accepts pasted.
+An MTG result or line also shows the `MtgPrintingBadges` language and finish badges and its `misc_info` variant.
+An MTG catalog row is one (language, finish) variant of a printing, so the English, Japanese and foil copies of one printing share a name, set and number: 269,127 of the catalog's MTG rows shared all three with another row on 2026-11-29.
+Before these were shown the search listed such rows as identical lines, and an MTG lot line could not be told apart from its siblings after it was added.
+The badges and the uid sit on their own line below the name, because beside the name they squeezed it to a letter in a 150-pixel phone grid tile.
+
 Each selected-lot visit owns its line, catalog-definition, overhead, ROI, realized-economics, and acquisition-cost reads, including a second visit after A -> B -> A.
 Switching lots or closing the view aborts those obsolete requests and clears their displayed snapshot before the next paint.
 The independent lot-list, condition, receipt, and search readers keep their existing lifecycles.

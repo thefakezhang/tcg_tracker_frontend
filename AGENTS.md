@@ -941,6 +941,7 @@ own data hook and modal, because sealed products differ structurally from cards:
 `createMtgColumns` / `createSealedColumns` defer their secondary columns behind breakpoints like `createColumns` does (`columns-responsive.test.ts` pins all three), and `createBuylistColumns` drops the columns buy-list rows can never fill.
 - An MTG card row is one (language, finish) variant of a printing, so English and Japanese copies of one printing are separate rows with separate deals.
 `MtgPrintingBadges` shows the language (`EN`/`JP`) and, for foils, the finish next to the name in the MTG table, the grid tile, and the detail header, because the Language and Foil Type columns hide below `xl` and `lg`.
+The lot workspace (`LotManager` add-card search results, lot lines, and the sale cart) shows the same badges with the card uid, on the line below the name; see `docs/lot_inventory_economics.md`.
 The catalog stores `jp`, not the UI locale `ja`; `mtgLanguageLabel` is the one place that maps it, and the Language column uses it too.
 - The Sealed browser multi-select keys every row by `product_id + sealed_condition + variant_edition`, works in list and grid layouts without opening the detail dialog, and clears when a page, page size, filter, or sort changes.
 `AddToPlanAction` sends bounded per-variant quantities and ceilings to `add_sealed_to_purchase_plan`, keeps partial failures visible, and retries only unresolved exact variants.
