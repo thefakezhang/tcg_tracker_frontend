@@ -824,9 +824,13 @@ export default function CardBrowser() {
             {t("cardBrowser.cuteOnly")}
           </Button>
         )}
+        {/* A width of its own, never flex-1: a flex-1 item's basis is 0, so
+            the wrap never moved it off the button row and it took whatever
+            width was left, 22px a box at 1440px (#486). At w-full capped to
+            48rem it wraps to its own line whenever the row cannot hold it. */}
         <div
           data-testid="browser-price-filters"
-          className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:w-auto xl:flex-1 xl:grid-cols-4"
+          className="grid w-full min-w-0 max-w-3xl shrink-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4"
         >
           <Input
             type="number"

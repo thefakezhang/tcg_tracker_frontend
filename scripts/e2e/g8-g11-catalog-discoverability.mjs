@@ -379,6 +379,14 @@ async function runDesktop(browser, token) {
   await browserSearch(page, expectedTCGPlayerID);
   await page.unroute("**/rest/v1/pokemon_external_identifiers**", browserExternalRoute);
 
+  // At 1440px the price filters once took the leftover end of the button row,
+  // 22px a box, and nothing typed in them could be read (#486).
+  const desktopPriceInputs = page.getByTestId("browser-price-filters").locator("input");
+  assert(await desktopPriceInputs.count() === 4, "desktop price filter grid does not contain four controls");
+  for (let index = 0; index < 4; index++) {
+    const box = await desktopPriceInputs.nth(index).boundingBox();
+    assert(box && box.width >= 140, `desktop price control ${index} is too narrow to read: ${JSON.stringify(box)}`);
+  }
   await assertNoPageOverflow(page, "desktop Card Browser");
   await page.screenshot({ path: `${artifactRoot}/desktop-card-browser.png`, fullPage: false });
 
