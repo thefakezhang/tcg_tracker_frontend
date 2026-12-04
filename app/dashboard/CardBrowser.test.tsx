@@ -496,7 +496,10 @@ describe("CardBrowser surfaces", () => {
     expect(priceFilters.className).toContain("w-full");
     expect(priceFilters.className).toContain("grid-cols-1");
     expect(priceFilters.className).toContain("sm:grid-cols-2");
-    expect(priceFilters.className).toContain("xl:grid-cols-4");
+    expect(priceFilters.className).toContain("lg:grid-cols-4");
+    // flex-1 has a zero basis, so the row never wrapped it and squeezed it to
+    // the leftover width on desktop (#486).
+    expect(priceFilters.className).not.toMatch(/(^|\s)(\w+:)?flex-1(\s|$)/);
     for (const label of [
       "cardBrowser.minBuyPrice",
       "cardBrowser.minSellPrice",

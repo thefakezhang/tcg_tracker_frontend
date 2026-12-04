@@ -272,34 +272,46 @@ export default function SealedBrowser() {
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-        <Input
-          type="number"
-          placeholder={t("cardBrowser.minBuyPrice")}
-          value={minBuyPrice}
-          onChange={(e) => setMinBuyPrice(e.target.value)}
-          className="h-11 min-w-[calc(50%-0.25rem)] flex-1 sm:h-8 sm:min-w-0"
-        />
-        <Input
-          type="number"
-          placeholder={t("cardBrowser.minSellPrice")}
-          value={minSellPrice}
-          onChange={(e) => setMinSellPrice(e.target.value)}
-          className="h-11 min-w-[calc(50%-0.25rem)] flex-1 sm:h-8 sm:min-w-0"
-        />
-        <Input
-          type="number"
-          placeholder={t("cardBrowser.roiFloor")}
-          value={roiFloor}
-          onChange={(e) => setRoiFloor(e.target.value)}
-          className="h-11 min-w-[calc(50%-0.25rem)] flex-1 sm:h-8 sm:min-w-0"
-        />
-        <Input
-          type="number"
-          placeholder={t("cardBrowser.roiCeiling")}
-          value={roiCeiling}
-          onChange={(e) => setRoiCeiling(e.target.value)}
-          className="h-11 min-w-[calc(50%-0.25rem)] flex-1 sm:h-8 sm:min-w-0"
-        />
+        {/* The Card Browser's grid (#486): each box keeps a readable width and the
+            group wraps to its own line, rather than flex-1 boxes shrinking to
+            54px at 1024px or one box stretching alone across a line. */}
+        <div
+          data-testid="sealed-price-filters"
+          className="grid w-full min-w-0 max-w-3xl shrink-0 grid-cols-2 gap-2 lg:grid-cols-4"
+        >
+          <Input
+            type="number"
+            placeholder={t("cardBrowser.minBuyPrice")}
+            aria-label={t("cardBrowser.minBuyPrice")}
+            value={minBuyPrice}
+            onChange={(e) => setMinBuyPrice(e.target.value)}
+            className="h-11 w-full min-w-0 sm:h-8"
+          />
+          <Input
+            type="number"
+            placeholder={t("cardBrowser.minSellPrice")}
+            aria-label={t("cardBrowser.minSellPrice")}
+            value={minSellPrice}
+            onChange={(e) => setMinSellPrice(e.target.value)}
+            className="h-11 w-full min-w-0 sm:h-8"
+          />
+          <Input
+            type="number"
+            placeholder={t("cardBrowser.roiFloor")}
+            aria-label={t("cardBrowser.roiFloor")}
+            value={roiFloor}
+            onChange={(e) => setRoiFloor(e.target.value)}
+            className="h-11 w-full min-w-0 sm:h-8"
+          />
+          <Input
+            type="number"
+            placeholder={t("cardBrowser.roiCeiling")}
+            aria-label={t("cardBrowser.roiCeiling")}
+            value={roiCeiling}
+            onChange={(e) => setRoiCeiling(e.target.value)}
+            className="h-11 w-full min-w-0 sm:h-8"
+          />
+        </div>
       </div>
       <div className="flex items-center gap-2">
         <Tabs
