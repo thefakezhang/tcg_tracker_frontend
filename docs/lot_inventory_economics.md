@@ -48,6 +48,12 @@ Single-card searches keep a grade selector where `0` is raw and `1` through `10`
 The selected grade is written with the lot line and remains editable until finalization.
 Sealed lines preserve `product_id`, sealed condition, and edition.
 
+Draft edits save as they happen: quantity, price, grade and market value on blur, condition and sealed fields on change, and line and cost adds and removals on the tap.
+Every one of those writes is tracked while in flight, and Finalize first blurs the focused field (so its save starts), then waits for all of them before calling `finalize_acquisition_lot`.
+If any of them failed, Finalize stops and shows that error instead, because the lot in the database no longer matches the screen.
+This exists because on 2026-12-08 a quantity typed just before tapping Finalize saved after finalize had read the old value, and landed on the finalized line (lot 367: 24 bought, 1 on hand, 23 shown as sold with no sale).
+A stale second tab can still send such a write, so backend migration 000707 also refuses any change to a finalized line's `quantity` or `price_override_usd`.
+
 Every search result and every lot line shows its catalog uid (`card_uid`, or `product_uid` for sealed) as the Card Index's 8-hex prefix, which is also what the search box accepts pasted.
 An MTG result or line also shows the `MtgPrintingBadges` language and finish badges and its `misc_info` variant.
 An MTG catalog row is one (language, finish) variant of a printing, so the English, Japanese and foil copies of one printing share a name, set and number: 269,127 of the catalog's MTG rows shared all three with another row on 2026-11-29.

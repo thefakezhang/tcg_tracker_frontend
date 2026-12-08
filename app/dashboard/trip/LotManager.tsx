@@ -276,6 +276,20 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
     if (isCurrentSelection()) setLotError(message);
   }, [isCurrentSelection]);
 
+  // Every draft-lot write in flight (line and cost add / edit / remove).
+  // Finalize reads the lines and costs the moment it runs, so it waits for
+  // these first: on 2026-12-08 a quantity typed just before tapping Finalize
+  // saved on blur after finalize had read the old value, and landed on a
+  // finalized line (24 bought, 1 on hand, 23 "sold" with no sale).
+  const pendingLotWrites = useRef(new Set<Promise<unknown>>());
+  function trackLotWrite<T>(write: PromiseLike<T>) {
+    const pending = Promise.resolve(write);
+    pendingLotWrites.current.add(pending);
+    const settle = () => { pendingLotWrites.current.delete(pending); };
+    pending.then(settle, settle);
+    return pending;
+  }
+
   const gameForLine = (ln: LotLine): string =>
     ln.kind === "sealed" ? "pokemon_sealed" : ln.table === "mtg_lot_lines" ? "mtg" : "pokemon";
   const cartKey = (ln: LotLine) => `${ln.table}-${ln.line_id}`;
@@ -863,7 +877,7 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
     if (!selectedLot) return;
     const supabase = createClient();
     const { error } = hit.kind === "sealed"
-      ? await supabase.from(SEALED_TABLE).insert(sealedLotLineInsert({
+      ? await trackLotWrite(supabase.from(SEALED_TABLE).insert(sealedLotLineInsert({
         lotId: selectedLot,
         productId: hit.item_id,
         productType: hit.product_type,
@@ -881,16 +895,16 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
         // bulk-only lot (bulk absorbs the exact total) as well as a mixed one.
         // A pin would fail a bulk-only lot whenever qty x rate missed the
         // total, e.g. 2000 x $0.10 = $200.00 against a $204.00 lot.
-      }))
+      })))
       : !defaultCondition || searchGame === "pokemon_sealed"
         ? { error: new Error("A card condition is required") }
-        : await supabase.from(LINE_TABLE[searchGame]).insert({
+        : await trackLotWrite(supabase.from(LINE_TABLE[searchGame]).insert({
           lot_id: selectedLot,
           card_id: hit.item_id,
           condition_id: defaultCondition,
           psa_grade: Math.max(0, Math.min(10, Math.floor(Number(searchGrade) || 0))),
           quantity: 1,
-        });
+        }));
     if (error) {
       setCurrentLotError(error.message);
       return;
@@ -902,7 +916,7 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
   async function updateLine(line: LotLine, patch: Partial<Pick<LotLine, "quantity" | "condition_id" | "psa_grade" | "sealed_condition" | "variant_edition" | "price_override_usd" | "market_value_usd">>) {
     setCurrentLotError(null);
     const supabase = createClient();
-    const { error } = await supabase.from(line.table).update(patch).eq("line_id", line.line_id);
+    const { error } = await trackLotWrite(supabase.from(line.table).update(patch).eq("line_id", line.line_id));
     if (error) setCurrentLotError(error.message);
     if (selectedLot) await reloadLot(selectedLot);
     bumpOwnedInventory();
@@ -911,7 +925,7 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
   async function removeLine(line: LotLine) {
     setCurrentLotError(null);
     const supabase = createClient();
-    const { error } = await supabase.from(line.table).delete().eq("line_id", line.line_id);
+    const { error } = await trackLotWrite(supabase.from(line.table).delete().eq("line_id", line.line_id));
     if (error) setCurrentLotError(error.message);
     if (selectedLot) await reloadLot(selectedLot);
     bumpOwnedInventory();
@@ -930,7 +944,7 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
       || (costCategory === "custom" && !costCustomType.trim())
     ) return;
     const supabase = createClient();
-    const { error } = await supabase.from("acquisition_costs").insert({
+    const { error } = await trackLotWrite(supabase.from("acquisition_costs").insert({
       lot_id: selectedLot,
       category: costCategory,
       custom_type: costCategory === "custom" ? costCustomType.trim() : null,
@@ -938,7 +952,7 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
       orig_currency: costCurrency.trim().toUpperCase(),
       fx_rate_used: Number(costFx),
       note: costNote.trim() || null,
-    });
+    }));
     if (error) {
       setCurrentLotError(error.message);
       return;
@@ -962,10 +976,10 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
     setCurrentLotError(null);
     if (!selectedLot) return;
     const supabase = createClient();
-    const { error } = await supabase
+    const { error } = await trackLotWrite(supabase
       .from("acquisition_costs")
       .update(patch)
-      .eq("cost_id", cost.cost_id);
+      .eq("cost_id", cost.cost_id));
     if (error) {
       setCurrentLotError(error.message);
       await loadCosts(selectedLot);
@@ -978,10 +992,10 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
     setCurrentLotError(null);
     if (!selectedLot) return;
     const supabase = createClient();
-    const { error } = await supabase
+    const { error } = await trackLotWrite(supabase
       .from("acquisition_costs")
       .delete()
-      .eq("cost_id", costId);
+      .eq("cost_id", costId));
     if (error) {
       setCurrentLotError(error.message);
       return;
@@ -992,6 +1006,21 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
   async function finalize() {
     setCurrentLotError(null);
     if (!selectedLot) return;
+    // A field still being edited saves on blur. Blur it here in case the tap
+    // did not, so its save is in flight, then let every pending write land
+    // before finalize reads the lot. A write that failed left the lot unlike
+    // the screen, so stop rather than finalize what the operator did not see.
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement || active instanceof HTMLSelectElement || active instanceof HTMLTextAreaElement) {
+      active.blur();
+    }
+    const failedWrite = (await Promise.allSettled([...pendingLotWrites.current]))
+      .map((r) => (r.status === "rejected" ? r.reason : (r.value as { error?: unknown } | null)?.error))
+      .find((e) => e != null);
+    if (failedWrite != null) {
+      setCurrentLotError(t("trips.finalizeSaveFailed", { error: formatMutationError(failedWrite) }));
+      return;
+    }
     const supabase = createClient();
     const isNet = (m?: string) => !!m && /networkerror|failed to fetch|load failed/i.test(m);
     let { error } = await supabase.rpc("finalize_acquisition_lot", { p_lot_id: selectedLot });

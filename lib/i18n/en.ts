@@ -1216,6 +1216,7 @@ const en = {
   "trips.lotTotalOptionalHint": "Leave blank to total the item prices at finalize. Set it only to split a lump sum across unpriced items.",
   "trips.lotTotalFromItems": "Total from items",
   "trips.finalizeNeedsPrices": "{count} item(s) have no price. Enter their prices, or set a lot total to split across them.",
+  "trips.finalizeSaveFailed": "An edit to this lot did not save, so it was not finalized: {error}",
   "trips.fxRate": "FX rate to USD",
   "trips.usdComputed": "= {usd} USD",
   "trips.addCard": "Add card",
