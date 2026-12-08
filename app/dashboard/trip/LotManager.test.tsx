@@ -311,6 +311,52 @@ describe("LotManager selection lifecycle", () => {
 
 });
 
+// 2026-12-08: a quantity typed and then Finalize tapped sent the blur-save and
+// the finalize RPC together; finalize read the old quantity and the save then
+// landed on the finalized line (24 bought, 1 on hand, 23 "sold" with no sale).
+describe("Finalize waits for the lot's in-flight saves", () => {
+  const finalizeCalls = () => requests.filter((r) => r.table === "finalize_acquisition_lot");
+  async function typeQuantityThenFinalize(quantity: string, tapBlursField = false) {
+    lots.find((lot) => lot.lot_id === 1)!.lines_imported = false;
+    mount();
+    const row = (await screen.findByText(/Card A/)).closest("tr")!;
+    const input = within(row).getAllByRole("spinbutton")[0] as HTMLInputElement;
+    expect(input.value).toBe("2");
+    const save = hold("pokemon_lot_lines", null, "PATCH");
+    act(() => { input.focus(); });
+    fireEvent.change(input, { target: { value: quantity } });
+    // A desktop click moves focus to the button first, which starts the save;
+    // otherwise focus stays in the field and finalize itself must flush it.
+    if (tapBlursField) act(() => { input.blur(); });
+    fireEvent.click(screen.getByRole("button", { name: "Finalize lot" }));
+    await waitFor(() => expect(save.taken).toBe(true));
+    return save;
+  }
+
+  it.each([false, true])("sends the quantity's save and finalizes only after it lands (tap blurs field=%s)", async (tapBlursField) => {
+    const save = await typeQuantityThenFinalize("24", tapBlursField);
+    const patch = mocks.fetch.mock.calls.find(([, init]) => init?.method === "PATCH")!;
+    expect(new URL(patch[0]).searchParams.get("line_id")).toBe("eq.100");
+    expect(JSON.parse(patch[1].body)).toEqual({ quantity: 24 });
+    // Give finalize every chance to run early.
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    expect(finalizeCalls()).toHaveLength(0);
+    await act(async () => { save.reply(null); });
+    await waitFor(() => expect(finalizeCalls()).toHaveLength(1));
+    const methods = requests.map((r) => `${r.table}:${r.method}`);
+    expect(methods.indexOf("pokemon_lot_lines:PATCH")).toBeLessThan(methods.indexOf("finalize_acquisition_lot:POST"));
+  });
+
+  it("does not finalize when a pending save fails, and says why", async () => {
+    const save = await typeQuantityThenFinalize("24");
+    await act(async () => { save.reply({ message: "quantity write refused" }, 500); });
+    const alert = await screen.findByRole("alert");
+    await waitFor(() => expect(alert.textContent).toContain("did not save, so it was not finalized"));
+    expect(alert.textContent).toContain("quantity write refused");
+    expect(finalizeCalls()).toHaveLength(0);
+  });
+});
+
 describe("MTG printing identity in the lot workspace", () => {
   it("tells an MTG printing's EN, JP and foil copies apart in the add-card search", async () => {
     lots.find((lot) => lot.lot_id === 1)!.lines_imported = false;
