@@ -3,7 +3,8 @@
 // Business health: the standing "how is my business doing" answer, read from
 // the business_*_v views (backend migration 000352) so the dashboard shows
 // the same numbers as any ad-hoc analysis: cancelled sales fully excluded,
-// all three sale tables counted, reconciliation exits separated.
+// all three sale tables and revenue-only bulk sales counted, reconciliation
+// exits separated.
 import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useTranslation } from "@/lib/i18n";
@@ -20,6 +21,9 @@ interface CashPosition {
   mtg_sales_net_usd: number;
   realized_margin_usd: number;
   inventory_at_cost_usd: number;
+  // Revenue-only bulk sales (backend 000708); absent until that migration is
+  // applied, so it reads as zero.
+  bulk_sales_net_usd?: number | null;
 }
 interface MonthRow {
   period_month: string;
@@ -100,8 +104,9 @@ export default function BusinessHealthSection() {
   }, []);
   useEffect(() => { fetchAll(); }, [fetchAll]);
 
+  const bulkNet = Number(position?.bulk_sales_net_usd ?? 0);
   const salesNet = position
-    ? position.pokemon_sales_net_usd + position.sealed_sales_net_usd + position.mtg_sales_net_usd
+    ? position.pokemon_sales_net_usd + position.sealed_sales_net_usd + position.mtg_sales_net_usd + bulkNet
     : 0;
   const deployed = position ? position.purchases_usd + position.trip_expenses_usd - salesNet : 0;
 
@@ -133,6 +138,7 @@ export default function BusinessHealthSection() {
                 pokemon: usd(position?.pokemon_sales_net_usd),
                 sealed: usd(position?.sealed_sales_net_usd),
                 mtg: usd(position?.mtg_sales_net_usd),
+                bulk: usd(position ? bulkNet : undefined),
               })}
             </div>
           </CardContent>

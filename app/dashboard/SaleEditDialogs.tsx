@@ -22,7 +22,9 @@ import { Field, FieldGroup } from "@/components/ui/field";
 // and that message surfaces here via useSaving.
 export interface EditableSale {
   key: string;
-  kind: "single" | "sealed";
+  // "bulk" (a revenue-only bulk sale, backend 000708) is never editable: it is
+  // corrected by reverse_bulk_sale, so both openers refuse it.
+  kind: "single" | "sealed" | "bulk";
   game: string; // 'pokemon' | 'mtg' | 'pokemon_sealed'
   sale_id: number;
   name: string;
@@ -77,6 +79,7 @@ export function useSaleEditDialogs(onSaved: () => void | Promise<void>) {
   const [eLotDate, setELotDate] = useState("");
 
   function openEdit(s: EditableSale) {
+    if (s.kind === "bulk") return;
     if (s.lot_status === "finalized" && s.sale_group != null) {
       // A member of a finalized lot cannot be edited alone - the lot's total
       // re-allocates across every member. Callers with the siblings in hand
@@ -115,6 +118,7 @@ export function useSaleEditDialogs(onSaved: () => void | Promise<void>) {
   }
 
   function openEditLot(items: EditableSale[]) {
+    if (items.some((s) => s.kind === "bulk")) return;
     const native = isNativeCurrency(items[0]);
     setELotItems(items);
     setELotGross(String(native ? items.reduce((a, s) => a + Number(s.proceeds_orig), 0) : items.reduce((a, s) => a + Number(s.gross_usd), 0)));

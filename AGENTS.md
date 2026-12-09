@@ -272,7 +272,9 @@ app/
       LotManager.tsx      # Draft acquisition lots: singles, sealed lines, typed costs, finalize
       LotReceipts.tsx     # Receipt photos attached to an acquisition lot (private bucket)
       PnlTab.tsx          # Per-trip P&L by leg (get_trip_pnl RPC)
-      SalesTab.tsx        # Records bulk sale lots (shared/item expenses, allocation method) + history
+      SalesTab.tsx        # Records sale lots (shared/item expenses, allocation method), revenue-only bulk sales + history
+      BulkSaleDialog.tsx  # Revenue-only bulk sale of untracked cards (record_bulk_sale, backend 000708)
+      bulk-sale-model.ts  # Bulk sale request, database-exact USD preview, and history label
       TcgplayerImportDialog.tsx # Stages a sell lot from a TCGplayer collection CSV
       TripReachoutTab.tsx # Customers matching this trip's purchases (customer_trip_match_v)
       TripWatchlistTab.tsx # Trip-scoped deal watchlist (trip_deal_watchlist_v)
@@ -648,6 +650,8 @@ It preserves the full signal row, source flags, displayed market inputs, and an 
 - Finalization preserves direct purchase, acquisition expense, and landed basis separately.
 - `SalesTab.tsx` records one bulk total, one shared expense, optional item expenses, and one allocation method across mixed card and sealed holdings.
   Its TCGplayer CSV importer opens a preview and stages the existing sale form; only explicit Record sale confirmation invokes the sale RPC.
+  Its **Bulk sale** button (`BulkSaleDialog.tsx`) books money for bulk cards that are not tracked as inventory through `record_bulk_sale` (backend 000708): buyer required, zero cost of goods, no stock moved.
+  A bulk row (`kind = 'bulk'` in `sales_ledger_v`) has no card, image, edit or buyer picker, and is corrected only by `reverse_bulk_sale`; see `docs/lot_inventory_economics.md`.
   Priced CSV imports retain USD units regardless of the holdings' origin; unpriced imports retain the manual form's defaults.
   See `docs/sales_csv_import.md` for the contracts and controlled browser verification.
 - Source-fact sale groups use a global history key, while legacy groups remain game-scoped.
@@ -999,6 +1003,7 @@ The authoritative schema is `docs/schema.md` in the backend repository; this tab
 | `acquisition_costs` / `acquisition_cost_allocations` / `acquisition_lot_finalizations` | typed lot expenses, their exact-cent allocation to lines, and one immutable finalization snapshot per lot |
 | `pokemon_lot_lines` / `mtg_lot_lines` / `pokemon_sealed_lot_lines` | per-game lot lines: catalog identity, quantity, allocated cost, qty_remaining, consigned_qty |
 | `sale_lots` / `sale_lot_items` / `sale_expenses` | immutable bulk-sale source facts, per-item allocated proceeds/COGS/profit, and shared or item-specific selling costs |
+| `bulk_sales` | revenue-only sales of untracked bulk cards (backend 000708): buyer, leg, optional trip and card count, currency, proceeds, fx, gross, fees, margin; immutable, written only by `record_bulk_sale` / `reverse_bulk_sale` |
 | `deal_decisions` / `alert_rules` | immutable Watch/Bought decision journal plus the single active-card watch primitive (written via RPCs) |
 | `deal_store_sightings` | operator-verified in-store sightings (written via `record_deal_store_sighting`) |
 | `deal_opportunity_exposures` | deduplicated first-view evidence for actual purchasable listings (written via `record_deal_opportunity_exposures`) |
@@ -1014,7 +1019,7 @@ The authoritative schema is `docs/schema.md` in the backend repository; this tab
 | `active_deal_watchlist_v` (view) | active watch rules joined to the latest D1 price event |
 | `trip_deal_watchlist_v` (view) | trip-scoped watchlist with each observed card's arbitrage figures |
 | `card_browser_source_options_v` (view) | source and side combinations that currently have summary evidence |
-| `sales_ledger_v` (view) | resolved sale rows (identity, name, proceeds, expenses, profit) behind all sales history; `variant_label` is the composed Pokemon variant label |
+| `sales_ledger_v` (view) | resolved sale rows (identity, name, proceeds, expenses, profit) behind all sales history; `variant_label` is the composed Pokemon variant label; a `kind = 'bulk'` row has NULL card, product, image and group and zero COGS |
 | `mercari_published_deals_v` (view) | the Verified Mercari feed: cloud publication of photo-checked deal rows (backend 000596), operator-only |
 | `twitter_buyback_sources()` / `twitter_buyback_buylist(p_source)` (RPCs) | the Buybacks tab's administrator-only read model (backend 000628): per source its accounts, latest tweet and freshness, latest sheet, live bids, poller and auto-accept state; per source its latest buylist rows with card, grade, price, verification, quote time, posts and sheet crop boxes |
 | `mercari_leads_v` (view) | the Leads Mercari feed: title-first leads with source kind (fresh lead scan or cold crawl), lane, value (Near Mint or a ladder step below it, backend 000681), basis, sample, multiple, age, edition and finish, match tier, photo-check state, scope and queue band, and latest lead action (backend 000616, 000617, 000623), operator-only |
