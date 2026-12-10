@@ -82,6 +82,19 @@ Mixed card and sealed source-fact rows share one global event key so the history
 The single-holding dialog leaves quantity blank and requires an explicit whole-copy count within current on-hand stock.
 This prevents its former default of one from silently under-recording a multi-copy physical sale.
 
+### Bulk sale (revenue-only)
+
+The **Bulk sale** button beside the TCGplayer CSV import opens `BulkSaleDialog.tsx`, which books money for bulk cards that are not tracked as inventory through `record_bulk_sale` (backend migration 000708, backend `docs/bulk_sales.md`).
+The bulk's cost was booked as an acquisition cost on its lot and spread over the lot's named cards, so the sale selects no holding, moves no stock and carries zero cost of goods.
+The form takes the buyer (required, as on every sale), the sold date, the leg, the currency with proceeds in that currency and the rate to USD, fees in USD, and an optional card count, platform and note.
+A non-USD sale shows the USD it will book, computed in integer cents exactly as the database freezes it (`bulk-sale-model.ts`), and a missing buyer or rate is refused inline before anything is sent.
+Opened from a trip, the sale counts toward that trip's P&L unless its box is unticked.
+
+In the sale history a bulk row reads "Bulk · 251 cards · <platform>" from a batched `bulk_sales` read, shows a package placeholder instead of a card image, and offers no edit and no buyer picker.
+It is corrected only by **Reverse bulk sale**, which calls `reverse_bulk_sale` and books the exact negation; nothing returns to inventory.
+The global Sales ledger lists it the same way, without actions, and a customer's purchase history shows it as "Bulk" with its card count.
+Bulk sales carry no receipts until the backend's operational snapshot can restore them (backend #3171).
+
 `owned-inventory.ts` performs one batched read from `owned_inventory_counts_v`.
 `CardBrowser`, `SealedBrowser`, and list columns render only `Owned N`.
 No per-row inventory query is allowed.
@@ -162,6 +175,8 @@ Stop the owned server and release the lock afterward.
 - `inventory-economics.test.ts` covers finance totals.
 - `inventory-consignment.test.ts` covers exact holding identity, source-lot ordering, and stale quantity clamping.
 - `sale-input.test.ts` covers mandatory, bounded whole-copy sale quantities.
+- `bulk-sale-model.test.ts` covers the bulk sale request, database-exact USD rounding, every refusal, and the row label.
+- `SalesTab-bulk-sale.test.tsx` drives the real Sales tab: recording a JPY bulk sale with its buyer, count and trip, refusing one with no buyer, leaving the trip out, and listing then reversing a bulk row with no image, edit or buyer picker.
 - `InventoryConsignmentSheet.test.tsx` covers summaries, integer range validation, exact source-line saves, booked-sale and reversal confirmations, structured mutation failures, and phone target sizing.
 - `ConsignmentControl.test.tsx` covers visibility and reversal of a sold event after active consigned quantity reaches zero.
 - `InventoryView.test.tsx` covers Inventory totals, exact RPC identity, shared-count refresh, and the phone card workflow.

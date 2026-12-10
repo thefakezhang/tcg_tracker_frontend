@@ -7,7 +7,7 @@ import {
   loadSellLotDraft,
   saveSellLotDraft,
 } from "./sell-lot-draft";
-import { Undo2, ImageOff, ChevronUp, ChevronDown, ChevronsUpDown, Loader2, Pencil } from "lucide-react";
+import { Undo2, ImageOff, ChevronUp, ChevronDown, ChevronsUpDown, Loader2, Pencil, Package } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { selectAll, selectAllByIds } from "@/lib/supabase/select-all";
 import { formatUsd, formatUsdWhole } from "@/lib/money";
@@ -27,6 +27,8 @@ import { parseSaleQuantity } from "./sale-input";
 import ReceiptsDialog from "../Receipts";
 import { useSaleEditDialogs } from "../SaleEditDialogs";
 import TcgplayerImportDialog, { type TcgImportEntry } from "./TcgplayerImportDialog";
+import BulkSaleDialog from "./BulkSaleDialog";
+import { bulkSaleLabel, type BulkSaleDetails } from "./bulk-sale-model";
 import { type MatchableHolding } from "./tcgplayer-collection-match";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
@@ -75,7 +77,9 @@ interface Holding {
 
 interface SaleRow {
   key: string;
-  kind: "single" | "sealed";
+  // "bulk" is a revenue-only bulk sale (backend 000708): no card, no stock
+  // movement, zero COGS, corrected only by reverse_bulk_sale.
+  kind: "single" | "sealed" | "bulk";
   game: string;
   sale_id: number;
   card_id: number | null;
@@ -101,11 +105,12 @@ interface SaleRow {
   customer_id: number | null; // buyer (CRM), null = unattributed
   sourceFactLot: boolean;
   lot_status: string | null; // sale_lots.status: finalized lots edit via edit_lot_sale
+  bulk: BulkSaleDetails | null; // bulk_sales count and platform, for a bulk row
 }
 
 // A row of sales_ledger_v (migration 085).
 type LedgerSaleRow = {
-  sale_id: number; kind: "single" | "sealed"; game: string; sale_group: number | null;
+  sale_id: number; kind: "single" | "sealed" | "bulk"; game: string; sale_group: number | null;
   card_id: number | null; product_id: number | null; condition_id: number | null; psa_grade: number | null;
   sealed_condition: string | null; variant_edition: string | null;
   regional_name: string; set_code: string; card_number: string | null; misc_info: string | null; variant_label: string | null; image_url: string | null;
@@ -148,6 +153,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [lotOpen, setLotOpen] = useState(false);
   const [tcgImportOpen, setTcgImportOpen] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [lotGross, setLotGross] = useState("");
   const [lotFees, setLotFees] = useState("0");
   const [lotCurrency, setLotCurrency] = useState("USD");
@@ -264,6 +270,16 @@ export default function SalesTab({ tripId }: { tripId: number }) {
       );
       for (const header of headers) sourceFactGroups.add(Number(header.sale_group));
     }
+    // A bulk row's label (card count, platform) lives on bulk_sales, not in
+    // the ledger, which keeps its card-shaped columns.
+    const bulkIds = rows.filter((row) => row.kind === "bulk").map((row) => row.sale_id);
+    const bulkDetails = new Map<number, BulkSaleDetails>();
+    if (bulkIds.length > 0) {
+      const details = await selectAllByIds<BulkSaleDetails>(
+        bulkIds, ["sale_id"], (chunk) => supabase.from("bulk_sales").select("sale_id, card_count, platform_label").in("sale_id", chunk),
+      );
+      for (const detail of details) bulkDetails.set(Number(detail.sale_id), detail);
+    }
     const live: SaleRow[] = rows
       .filter((r) => !r.is_reverted)
       .map((r) => ({
@@ -279,6 +295,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
         customer_id: r.customer_id,
         sourceFactLot: r.sale_group != null && sourceFactGroups.has(Number(r.sale_group)),
         lot_status: r.lot_status,
+        bulk: r.kind === "bulk" ? bulkDetails.get(r.sale_id) ?? { sale_id: r.sale_id, card_count: null, platform_label: null } : null,
       }));
     live.sort((a, b) => (a.sold_at < b.sold_at ? 1 : -1));
     setSales(live);
@@ -412,6 +429,11 @@ export default function SalesTab({ tripId }: { tripId: number }) {
   // sales; the backend (unique index on reverses_sale_id) is the hard guard.
   function reverseOne(s: SaleRow) {
     const supabase = createClient();
+    if (s.kind === "bulk") {
+      return supabase.rpc("reverse_bulk_sale", {
+        p_sale_id: s.sale_id, p_reversed_at: new Date().toISOString().slice(0, 10),
+      });
+    }
     const common = {
       p_quantity: -Math.abs(s.quantity), p_gross_usd: 0, p_fees_usd: 0,
       p_sold_at: new Date().toISOString().slice(0, 10), p_reverses_sale_id: s.sale_id,
@@ -540,11 +562,15 @@ export default function SalesTab({ tripId }: { tripId: number }) {
       </button>
     </TableHead>
   );
+  // A bulk row has no card to name; it reads "Bulk · 251 cards · <platform>".
+  const namedSales = useMemo(() => sales.map((s) => (s.kind === "bulk"
+    ? { ...s, name: bulkSaleLabel(s.bulk ?? undefined, { bulk: t("sales.bulkName"), cards: (n) => t("sales.bulkCards", { n }) }) }
+    : s)), [sales, t]);
   const sortedSales = useMemo(() => {
     const qy = hSearch.trim().toLowerCase();
     // s.name already embeds set code + card number via cardMeta, so one
     // substring match covers name/set/number lookups.
-    const base = qy ? sales.filter((s) => s.name.toLowerCase().includes(qy)) : sales;
+    const base = qy ? namedSales.filter((s) => s.name.toLowerCase().includes(qy)) : namedSales;
     if (!hSortCol) return base;
     const dir = hSortAsc ? 1 : -1;
     const val = (s: SaleRow): string | number =>
@@ -556,7 +582,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
       : hSortCol === "margin" ? Number(s.margin_usd)
       : Number(s.marginPct);
     return [...base].sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
-  }, [sales, hSortCol, hSortAsc, hSearch]);
+  }, [namedSales, hSortCol, hSortAsc, hSearch]);
 
   // Group sales into events: a lot (shared sale_group) collapses to one row;
   // singles are their own event. Preserves the sorted order via first-seen.
@@ -565,6 +591,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
     qty: number; gross: number; cogs: number; margin: number; marginPct: number;
     reverted: boolean; isLot: boolean; customer_id: number | null;
     sourceFactLot: boolean;
+    bulk: boolean; // a revenue-only bulk sale: no edit, no receipts, buyer fixed
   };
   const saleEvents = useMemo<SaleEvent[]>(() => {
     const map = new Map<string, SaleRow[]>();
@@ -590,6 +617,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
         isLot: items.length > 1,
         customer_id: items[0].customer_id,
         sourceFactLot: items.some((item) => item.sourceFactLot),
+        bulk: items[0].kind === "bulk",
       };
     });
   }, [sortedSales]);
@@ -623,8 +651,10 @@ export default function SalesTab({ tripId }: { tripId: number }) {
   const voidButton = (s: SaleRow) => {
     if (s.reverted) return <span className="text-xs text-muted-foreground">{t("trips.reverted")}</span>;
     if (s.quantity <= 0) return null;
+    const bulk = s.kind === "bulk";
     return (
       <span className="flex items-center gap-0.5">
+      {!bulk && (
       <Button variant="ghost" size="icon" className="size-7" disabled={saving}
         onClick={() => s.lot_status === "finalized" && s.sale_group != null
           ? saleEdit.openEditLot(sales.filter((x) => x.sale_group === s.sale_group && x.game === s.game && !x.reverted))
@@ -632,16 +662,18 @@ export default function SalesTab({ tripId }: { tripId: number }) {
         title={s.lot_status === "finalized" ? t("trips.editLot") : t("trips.editSale")}>
         <Pencil className="size-4" />
       </Button>
+      )}
       <AlertDialog>
-        <AlertDialogTrigger render={<Button variant="ghost" size="icon" className="size-7" disabled={saving} />}><Undo2 className="size-4" /></AlertDialogTrigger>
+        <AlertDialogTrigger render={<Button variant="ghost" size="icon" className="size-7" disabled={saving}
+          aria-label={bulk ? t("trips.bulkReverse") : t("trips.void")} title={bulk ? t("trips.bulkNoEdit") : undefined} />}><Undo2 className="size-4" /></AlertDialogTrigger>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t("trips.void")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("trips.voidConfirm")}</AlertDialogDescription>
+            <AlertDialogTitle>{bulk ? t("trips.bulkReverse") : t("trips.void")}</AlertDialogTitle>
+            <AlertDialogDescription>{bulk ? t("trips.bulkReverseConfirm") : t("trips.voidConfirm")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("trips.cancel")}</AlertDialogCancel>
-            <AlertDialogAction disabled={saving} onClick={() => voidSale(s)}>{t("trips.void")}</AlertDialogAction>
+            <AlertDialogAction disabled={saving} onClick={() => voidSale(s)}>{bulk ? t("trips.bulkReverse") : t("trips.void")}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -812,6 +844,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
             <Button size="sm" onClick={openLot}>{t("trips.sellLot", { n: selected.size })}</Button>
           )}
           <Button size="sm" variant="outline" onClick={() => setTcgImportOpen(true)}>{t("trips.tcgCsvImport")}</Button>
+          <Button size="sm" variant="outline" onClick={() => setBulkOpen(true)}>{t("trips.bulkSale")}</Button>
           <div className="flex items-center gap-1">
             <select value={sortCol ?? ""} onChange={(e) => setSortCol((e.target.value || null) as typeof sortCol)}
               className="min-h-11 rounded-md border bg-background px-2 text-xs sm:min-h-8" aria-label={t("trips.sortBy")}>
@@ -958,7 +991,9 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                   // eslint-disable-next-line @next/next/no-img-element
                   <img src={ev.items[0].imageUrl} alt="" loading="lazy" className="aspect-[5/7] w-14 shrink-0 rounded object-cover" />
                 ) : (
-                  <div className="flex aspect-[5/7] w-14 shrink-0 items-center justify-center rounded bg-muted"><ImageOff className="size-6 text-muted-foreground" /></div>
+                  <div className="flex aspect-[5/7] w-14 shrink-0 items-center justify-center rounded bg-muted">
+                    {ev.bulk ? <Package className="size-6 text-muted-foreground" aria-label={t("sales.bulkName")} /> : <ImageOff className="size-6 text-muted-foreground" />}
+                  </div>
                 )}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1 truncate text-sm font-medium">
@@ -971,11 +1006,30 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                     <span className={ev.margin < 0 ? "text-destructive" : ""} title={t("trips.saleMargin")}>{formatUsdWhole(ev.margin)} · {ev.marginPct}%</span>
                   </div>
                   <div className="mt-1 flex items-center gap-1">
-                    {!ev.reverted && (
+                    {!ev.reverted && !ev.bulk && (
                       <Button variant="ghost" size="sm" className="min-h-11 px-1 text-xs sm:min-h-7" disabled={saving}
                         onClick={() => (ev.isLot || ev.items[0].lot_status === "finalized") ? saleEdit.openEditLot(ev.items) : saleEdit.openEdit(ev.items[0])}>
                         <Pencil className="size-3 mr-1" />{ev.isLot ? t("trips.editLot") : t("trips.editSale")}
                       </Button>
+                    )}
+                    {!ev.reverted && ev.bulk && (
+                      // A bulk sale has no edit; its correction is a reversal,
+                      // offered here so the phone grid can reach it too.
+                      <AlertDialog>
+                        <AlertDialogTrigger render={<Button variant="ghost" size="sm" className="min-h-11 px-1 text-xs sm:min-h-7" disabled={saving} title={t("trips.bulkNoEdit")} />}>
+                          <Undo2 className="size-3 mr-1" />{t("trips.bulkReverse")}
+                        </AlertDialogTrigger>
+                        <AlertDialogContent>
+                          <AlertDialogHeader>
+                            <AlertDialogTitle>{t("trips.bulkReverse")}</AlertDialogTitle>
+                            <AlertDialogDescription>{t("trips.bulkReverseConfirm")}</AlertDialogDescription>
+                          </AlertDialogHeader>
+                          <AlertDialogFooter>
+                            <AlertDialogCancel>{t("trips.cancel")}</AlertDialogCancel>
+                            <AlertDialogAction disabled={saving} onClick={() => voidSale(ev.items[0])}>{t("trips.bulkReverse")}</AlertDialogAction>
+                          </AlertDialogFooter>
+                        </AlertDialogContent>
+                      </AlertDialog>
                     )}
                     {ev.sale_group != null && (
                       <ReceiptsDialog ownerType={`sale:${ev.game}`} ownerId={ev.sale_group} initialCount={receiptCounts.get(`sale:${ev.game}:${ev.sale_group}`) ?? 0} />
@@ -1020,23 +1074,25 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                       <span className="text-xs text-muted-foreground">{t("trips.reverted")}</span>
                     ) : (
                       <>
+                      {!ev.bulk && (
                       <Button variant="ghost" size="icon" className="size-7" disabled={saving}
                         onClick={() => (ev.isLot || ev.items[0].lot_status === "finalized") ? saleEdit.openEditLot(ev.items) : saleEdit.openEdit(ev.items[0])}
                         title={ev.isLot ? t("trips.editLot") : t("trips.editSale")}>
                         <Pencil className="size-4" />
                       </Button>
+                      )}
                       <AlertDialog>
-                        <AlertDialogTrigger render={<Button variant="ghost" size="sm" disabled={saving} />}>
-                          <Undo2 className="size-4 mr-1" />{t("trips.revertLot")}
+                        <AlertDialogTrigger render={<Button variant="ghost" size="sm" disabled={saving} title={ev.bulk ? t("trips.bulkNoEdit") : undefined} />}>
+                          <Undo2 className="size-4 mr-1" />{ev.bulk ? t("trips.bulkReverse") : t("trips.revertLot")}
                         </AlertDialogTrigger>
                         <AlertDialogContent>
                           <AlertDialogHeader>
-                            <AlertDialogTitle>{t("trips.revertLot")}</AlertDialogTitle>
-                            <AlertDialogDescription>{t("trips.revertLotConfirm")}</AlertDialogDescription>
+                            <AlertDialogTitle>{ev.bulk ? t("trips.bulkReverse") : t("trips.revertLot")}</AlertDialogTitle>
+                            <AlertDialogDescription>{ev.bulk ? t("trips.bulkReverseConfirm") : t("trips.revertLotConfirm")}</AlertDialogDescription>
                           </AlertDialogHeader>
                           <AlertDialogFooter>
                             <AlertDialogCancel>{t("trips.cancel")}</AlertDialogCancel>
-                            <AlertDialogAction disabled={saving} onClick={() => revertGroup(ev.items)}>{t("trips.revertLot")}</AlertDialogAction>
+                            <AlertDialogAction disabled={saving} onClick={() => revertGroup(ev.items)}>{ev.bulk ? t("trips.bulkReverse") : t("trips.revertLot")}</AlertDialogAction>
                           </AlertDialogFooter>
                         </AlertDialogContent>
                       </AlertDialog>
@@ -1050,7 +1106,11 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                 {!ev.reverted && (
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     <span className="shrink-0">{t("trips.soldTo")}:</span>
-                    {customerSelect(ev.customer_id, (id) => attributeEvent(ev, id), "h-7 max-w-[220px] rounded-md border bg-background px-1.5 text-xs")}
+                    {ev.bulk
+                      // The buyer is part of a booked bulk sale; a wrong one is
+                      // corrected by reversing and recording it again.
+                      ? <span className="truncate" title={t("trips.bulkNoEdit")}>{customers.find((c) => c.customer_id === ev.customer_id)?.name ?? t("trips.soldToNone")}</span>
+                      : customerSelect(ev.customer_id, (id) => attributeEvent(ev, id), "h-7 max-w-[220px] rounded-md border bg-background px-1.5 text-xs")}
                   </div>
                 )}
                 {ev.isLot && (
@@ -1090,7 +1150,9 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={s.imageUrl} alt={s.name} loading="lazy" className="aspect-[5/7] w-full object-cover" />
               ) : (
-                <div className="flex aspect-[5/7] w-full items-center justify-center bg-muted"><ImageOff className="size-8 text-muted-foreground" /></div>
+                <div className="flex aspect-[5/7] w-full items-center justify-center bg-muted">
+                  {s.kind === "bulk" ? <Package className="size-8 text-muted-foreground" aria-label={t("sales.bulkName")} /> : <ImageOff className="size-8 text-muted-foreground" />}
+                </div>
               )}
               <CardContent className="space-y-1 p-2">
                 <div className="truncate text-xs font-medium">{s.name}</div>
@@ -1197,6 +1259,14 @@ export default function SalesTab({ tripId }: { tripId: number }) {
         onOpenChange={setTcgImportOpen}
         holdings={matchableHoldings}
         onImport={importFromTcg}
+      />
+
+      <BulkSaleDialog
+        open={bulkOpen}
+        onOpenChange={setBulkOpen}
+        tripId={tripId}
+        customers={customers}
+        onRecorded={fetchSales}
       />
 
       <Dialog open={lotOpen} onOpenChange={(o) => !o && setLotOpen(false)}>

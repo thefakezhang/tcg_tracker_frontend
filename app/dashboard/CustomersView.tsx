@@ -101,13 +101,15 @@ interface WishCriteria {
   status: string;
   notes: string | null;
 }
-// A resolved sale attributed to this customer (from sales_ledger_v).
+// A resolved sale attributed to this customer (from sales_ledger_v). A
+// revenue-only bulk sale (game "bulk", backend 000708) has no card fields and
+// is labelled "Bulk" with its card count as the quantity.
 interface PurchaseRow {
   sale_id: number;
   game: string;
   regional_name: string;
   english_name: string | null;
-  set_code: string;
+  set_code: string | null; // null on a bulk row
   card_number: string | null;
   misc_info: string | null;
   // Composed from the typed Pokemon axes by sales_ledger_v; see viewVariantLabel.
@@ -985,7 +987,7 @@ function CustomerDetail({
                   <div key={`${p.game}-${p.sale_id}`} className="flex items-center gap-2 text-sm">
                     <span className="w-16 shrink-0 text-xs text-muted-foreground">{p.sold_at}</span>
                     <span className="flex-1 truncate">
-                      {purchaseLabel(p)}
+                      {p.game === "bulk" ? t("sales.bulkName") : purchaseLabel(p)}
                       {p.quantity > 1 && <span className="text-muted-foreground"> ×{p.quantity}</span>}
                     </span>
                     <span className="shrink-0 text-xs tabular-nums">{formatUsdWhole(Number(p.gross_usd))}</span>

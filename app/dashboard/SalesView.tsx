@@ -3,11 +3,13 @@
 import { Fragment, useMemo, useState } from "react";
 import { ChevronRight, ChevronDown, Pencil } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { selectAllByIds } from "@/lib/supabase/select-all";
 import { useTranslation } from "@/lib/i18n";
 import { cardMeta, viewVariantLabel } from "./use-card-data";
 import { useSupabaseQuery, QueryError } from "./use-query";
 import ReceiptsDialog from "./Receipts";
 import { useSaleEditDialogs, type EditableSale } from "./SaleEditDialogs";
+import { bulkSaleLabel, type BulkSaleDetails } from "./trip/bulk-sale-model";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,6 +26,8 @@ import {
 // SQL. (The per-trip Sales tab is for RECORDING a sale; this is the history.)
 // Committed sales are editable in place from here too - the pencil opens the
 // shared SaleEditDialogs (edit_sale / edit_sealed_sale), single or whole lot.
+// A revenue-only bulk sale (kind "bulk", backend 000708) has no card and no
+// pencil: it is reversed from the trip Sales tab, never edited.
 const PAGE = 300; // sales per fetch; "Load more" raises it
 
 interface Sale extends EditableSale {
@@ -31,10 +35,11 @@ interface Sale extends EditableSale {
   leg: "import" | "export";
   margin_usd: number;
   sale_group: number | null;
+  bulk: BulkSaleDetails | null; // count and platform of a bulk row
 }
 
 type LedgerRow = {
-  sale_id: number; kind: "single" | "sealed"; game: string; sale_group: number | null;
+  sale_id: number; kind: "single" | "sealed" | "bulk"; game: string; sale_group: number | null;
   regional_name: string; english_name: string | null; set_code: string; card_number: string | null; misc_info: string | null; variant_label: string | null;
   leg: "import" | "export" | null; sold_at: string; quantity: number;
   gross_usd: number; fees_usd: number; cogs_usd: number; margin_usd: number;
@@ -51,6 +56,14 @@ async function fetchGlobalSales(limit: number): Promise<{ sales: Sale[]; truncat
     .limit(limit);
   if (error) throw error;
   const rows = (data as LedgerRow[]) ?? [];
+  const bulkIds = rows.filter((r) => r.kind === "bulk" && !r.is_reverted).map((r) => r.sale_id);
+  const bulkDetails = new Map<number, BulkSaleDetails>();
+  if (bulkIds.length > 0) {
+    const details = await selectAllByIds<BulkSaleDetails>(
+      bulkIds, ["sale_id"], (chunk) => supabase.from("bulk_sales").select("sale_id, card_count, platform_label").in("sale_id", chunk),
+    );
+    for (const detail of details) bulkDetails.set(Number(detail.sale_id), detail);
+  }
   const sales: Sale[] = rows
     .filter((r) => !r.is_reverted) // reverted sales drop out (the revert undid them)
     .map((r) => ({
@@ -63,6 +76,7 @@ async function fetchGlobalSales(limit: number): Promise<{ sales: Sale[]; truncat
       gross_usd: r.gross_usd, fees_usd: r.fees_usd, cogs_usd: r.cogs_usd, margin_usd: r.margin_usd,
       orig_currency: r.orig_currency, proceeds_orig: r.proceeds_orig, fx_rate_used: r.fx_rate_used,
       sale_group: r.sale_group, lot_status: r.lot_status,
+      bulk: r.kind === "bulk" ? bulkDetails.get(r.sale_id) ?? { sale_id: r.sale_id, card_count: null, platform_label: null } : null,
     } satisfies Sale));
   return { sales, truncated: rows.length >= limit };
 }
@@ -77,7 +91,12 @@ export default function SalesView() {
     setExpanded((p) => { const n = new Set(p); if (n.has(gid)) n.delete(gid); else n.add(gid); return n; });
   const { data, error, isLoading, retry } = useSupabaseQuery(
     ["global-sales", limit], () => fetchGlobalSales(limit));
-  const sales = data?.sales ?? [];
+  // A bulk row has no card to name; it reads "Bulk · 251 cards · <platform>".
+  const sales = useMemo(() => (data?.sales ?? []).map((s) => {
+    if (s.kind !== "bulk") return s;
+    const name = bulkSaleLabel(s.bulk ?? undefined, { bulk: t("sales.bulkName"), cards: (n) => t("sales.bulkCards", { n }) });
+    return { ...s, name, search: name.toLowerCase() };
+  }), [data, t]);
   // Edit a committed sale / lot in place - the same dialogs and RPC logic as
   // the per-trip Sales tab (SaleEditDialogs); refetch the ledger on save.
   const saleEdit = useSaleEditDialogs(async () => { await retry(); });
@@ -165,11 +184,13 @@ export default function SalesView() {
               <TableCell className={e.margin < 0 ? "text-destructive" : ""}>{formatUsdWhole(e.margin)}</TableCell>
               <TableCell className="text-right">
                 <span className="inline-flex items-center gap-0.5">
+                  {e.items[0].kind !== "bulk" && (
                   <Button variant="ghost" size="icon" className="size-7" disabled={saleEdit.saving}
                     title={isLot ? t("trips.editLot") : t("trips.editSale")}
                     onClick={(ev) => { ev.stopPropagation(); if (isLot || e.items[0].lot_status === "finalized") saleEdit.openEditLot(e.items); else saleEdit.openEdit(e.items[0]); }}>
                     <Pencil className="size-4" />
                   </Button>
+                  )}
                   {e.sale_group != null && (
                     <ReceiptsDialog ownerType={`sale:${e.game}`} ownerId={e.sale_group} />
                   )}
