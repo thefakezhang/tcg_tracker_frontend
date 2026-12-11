@@ -75,6 +75,32 @@ Draft cost edits and deletes operate on the cost row, not the lot purchase total
 The finalized lot summary labels its analytical trip-overhead figure as "Fully loaded cost" and explains that it adds the lot's allocated share of every expense attached to the trip, including airfare, lodging, and food.
 
 `SalesTab.tsx` reads the unified on-hand holdings view.
+
+### One entry per card, conditions inside it
+
+`inventory_holdings_v` returns one row per card, condition or grade, and leg.
+The Sales tab used to render those rows directly, so a card held in two conditions showed as two identical tiles, and neither the tiles nor the sale dialogs named the condition.
+The operator could not tell which copy a sale would take, which is the kind of mismatch behind the 2026-11-29 Psyduck and Hydrapple ex swap.
+`sale-holdings.ts` now folds the rows into one `SaleCard` per card, holding one `SaleVariant` per condition (raw), grade (PSA) or sealed condition and edition.
+
+- Variants are ordered best first: raw by the condition's tier, slabs by grade (high first), sealed shrink before no-shrink and first edition before unlimited.
+- Each tile and list row shows one badge per condition, with the count when there is more than one ("NM ×2", "LP ×1"), and the card's average cost over every copy.
+- The single-sale dialog opens on the best condition, because the operator sells the near-mint copy first.
+A card held in one condition names it in the dialog header with its count and average cost, so most cards get no picker at all.
+A card held in several conditions lists one row per condition with its count and average cost, and the row picked sets what `record_sale` is told.
+On 2026-12-11, 817 of 902 raw cards held were in a single condition, 64 in two, 20 in three and 1 in four.
+- Legs are merged into the variant, because since backend 000501 a leg is a sourcing label and not a FIFO boundary, so splitting a card by leg only duplicated it (5 card-and-condition pairs were held on both legs on 2026-12-11).
+The leg still labels the sale and picks the default currency, so a variant held on both legs shows a "File the sale under" choice, defaulting to the leg holding more of its copies.
+- A raw copy and a slab of one card stay separate cards: a slab is a different product, and one average cost across a raw copy and a slab means nothing.
+- The lot sale's selection is a set of variant keys, so one lot may carry two conditions of one card.
+Ticking a card adds its best condition; each lot line of a multi-condition card shows the same condition rows, and a condition already on another line of the lot is greyed out.
+Switching a line's condition moves its quantity, explicit price and item expense to the new condition and caps the quantity at what that condition holds.
+- Sell-lot drafts saved before this change keyed lines by holding and leg; `variantKeyFromStored` reads them so a restored draft still resolves.
+
+Non-goals: this does not change which copy FIFO consumes within a condition (still oldest first across both legs), and it does not show per-copy costs or lots.
+
+### Lot sales
+
 Several products can be selected and submitted to `record_lot_sale` with one total.
 The operator chooses market value, landed cost, equal per unit, or explicit item proceeds.
 The request contains one shared expense plus optional item expenses.
@@ -175,6 +201,7 @@ Stop the owned server and release the lock afterward.
 - `inventory-economics.test.ts` covers finance totals.
 - `inventory-consignment.test.ts` covers exact holding identity, source-lot ordering, and stale quantity clamping.
 - `sale-input.test.ts` covers mandatory, bounded whole-copy sale quantities.
+- `sale-holdings.test.ts` covers folding holdings into one card per card, the best-first condition order for raw, PSA and sealed, merged legs with their counts, raw and slabs kept apart, the default leg, and reading pre-merge draft keys.
 - `bulk-sale-model.test.ts` covers the bulk sale request, database-exact USD rounding, every refusal, and the row label.
 - `SalesTab-bulk-sale.test.tsx` drives the real Sales tab: recording a JPY bulk sale with its buyer, count and trip, refusing one with no buyer, leaving the trip out, and listing then reversing a bulk row with no image, edit or buyer picker.
 - `InventoryConsignmentSheet.test.tsx` covers summaries, integer range validation, exact source-line saves, booked-sale and reversal confirmations, structured mutation failures, and phone target sizing.

@@ -17,6 +17,14 @@ export interface MatchableHolding {
   englishName: string | null;
   leg: string;
   qty_on_hand: number;
+  // The card this holding is a condition of (game + card), so a row's
+  // condition can choose between conditions of one card and never between
+  // two cards. card_id alone is not enough: Pokemon and MTG ids overlap.
+  cardKey?: string | null;
+  // The condition code of a raw copy (NM, LP, ...); null for slabs and sealed.
+  conditionCode?: string | null;
+  // What the operator reads beside a candidate: "NM", "PSA 10", ...
+  conditionLabel?: string | null;
 }
 
 export interface CollectionMatch {
@@ -48,6 +56,20 @@ function nameAgrees(row: TcgCollectionRow, h: MatchableHolding): boolean {
   return hay.some((t) => rowTokens.has(t));
 }
 
+// A TCGplayer condition as our condition code. The collection export writes
+// "Near Mint", "Lightly Played", ... (sometimes followed by a printing, as in
+// "Near Mint Holofoil"); hand-made CSVs use the short codes.
+export function tcgConditionCode(raw: string | null | undefined): string | null {
+  const s = (raw ?? "").trim().toLowerCase();
+  if (!s) return null;
+  if (s.startsWith("near mint") || /^nm\b/.test(s)) return "NM";
+  if (s.startsWith("lightly played") || /^lp\b/.test(s)) return "LP";
+  if (s.startsWith("moderately played") || /^mp\b/.test(s)) return "MP";
+  if (s.startsWith("heavily played") || /^hp\b/.test(s)) return "HP";
+  if (s.startsWith("damaged") || /^dmg\b/.test(s)) return "DAMAGED";
+  return null;
+}
+
 export function matchCollectionRow(row: TcgCollectionRow, holdings: readonly MatchableHolding[]): CollectionMatch {
   const core = numberCore(row.number);
   if (core === "") return { status: "none", holding: null, candidates: [] };
@@ -57,5 +79,13 @@ export function matchCollectionRow(row: TcgCollectionRow, holdings: readonly Mat
   // Multiple holdings share the number - narrow by name agreement.
   const byName = candidates.filter((h) => nameAgrees(row, h));
   if (byName.length === 1) return { status: "matched", holding: byName[0], candidates };
+  // Several conditions of ONE card: the row's condition picks the copy. Only
+  // within a single card, so a condition never decides between two cards.
+  const pool = byName.length > 0 ? byName : candidates;
+  const code = tcgConditionCode(row.condition);
+  if (code && pool[0].cardKey != null && pool.every((h) => h.cardKey === pool[0].cardKey)) {
+    const byCondition = pool.filter((h) => h.conditionCode === code);
+    if (byCondition.length === 1) return { status: "matched", holding: byCondition[0], candidates };
+  }
   return { status: "ambiguous", holding: null, candidates };
 }
