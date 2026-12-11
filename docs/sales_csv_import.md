@@ -21,7 +21,10 @@ The source leg label, allocation algorithm, market valuation policy, fees and ac
 The existing importer merges duplicate rows resolving to the same holding, calculates their quantity-weighted price, and caps the staged quantity to on-hand stock.
 Each staged line retains its existing two-decimal rounding; the gross total sums those exact line cents so capped weighted prices cannot produce a mismatched total.
 Ambiguous matches require an operator choice; unmatched rows cannot be included.
-Holding keys retain game and condition identity.
+The importer matches against the Sales tab's conditions (`sale-holdings.ts`): one candidate per card and condition, with both legs merged, so its keys retain game and condition identity but no longer the leg.
+When several candidates are conditions of one card, the row's TCGplayer condition ("Near Mint", "Lightly Played", ... or the short codes) picks the one held in that condition.
+The condition only ever chooses between conditions of one card, never between two cards, so a row whose condition is not held, or two cards sharing a number, stays ambiguous.
+Each candidate names its condition in the preview and the picker, so the operator can see which copy a row will sell.
 An import with missing or nonpositive prices keeps the existing manual-review behavior: blank gross proceeds, market-value allocation and the leg-based currency default.
 The ordinary manual sale entry point is unchanged.
 

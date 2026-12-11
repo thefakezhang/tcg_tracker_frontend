@@ -22,6 +22,7 @@ vi.mock("@/lib/supabase/client", () => ({
       const data = () => {
         if (table === "inventory_holdings_v") return [];
         if (table === "exchange_rates") return [{ from_currency: "JPY", to_currency: "USD", rate: 0.0067 }];
+        if (table === "conditions") return [{ condition_id: 1, code: "NM", tier: 1 }, { condition_id: 2, code: "LP", tier: 2 }];
         if (table === "customers") return [
           { customer_id: 44, name: "Expedition Gaming" },
           { customer_id: 50, name: "Vendor" },

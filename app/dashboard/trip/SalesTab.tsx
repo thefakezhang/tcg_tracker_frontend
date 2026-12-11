@@ -16,6 +16,16 @@ import { useSaving } from "@/lib/use-saving";
 import { useFxRate, fmtRate } from "@/lib/use-fx-rate";
 import { useLanguage } from "../LanguageContext";
 import { getCardDisplayName, cardMeta, viewVariantLabel } from "../use-card-data";
+import { conditionLabel as sealedConditionLabel, editionLabel } from "../use-sealed-data";
+import {
+  defaultLegOf,
+  groupHoldings,
+  variantKeyFromStored,
+  type ConditionInfo,
+  type HoldingRow,
+  type SaleCard,
+  type SaleVariant,
+} from "./sale-holdings";
 import {
   buildSaleLotRequestShape,
   explicitGrossMatches,
@@ -51,29 +61,9 @@ import {
 } from "@/components/ui/table";
 
 
-// inventory_holdings_v rows now carry item_type + leg + sealed keys.
-interface Holding {
-  game: string; // 'pokemon' | 'mtg' | 'pokemon_sealed'
-  item_type: "single" | "sealed";
-  leg: string; // 'import' | 'export'
-  card_id: number | null;
-  product_id: number | null;
-  name: string;
-  set_code: string;
-  card_number: string | null;
-  misc_info: string | null;
-  // Composed from the typed Pokemon axes by the view; see viewVariantLabel.
-  variant_label: string | null;
-  condition_id: number | null;
-  psa_grade: number | null;
-  sealed_condition: string | null;
-  variant_edition: string | null;
-  qty_on_hand: number;
-  avg_cost_usd: number;
-  total_cost_usd: number;
-  imageUrl: string | null;
-  englishName: string | null;
-}
+// inventory_holdings_v rows: one per (card, condition or grade, leg). The tab
+// shows them folded into one entry per card (sale-holdings.ts).
+type Holding = HoldingRow;
 
 interface SaleRow {
   key: string;
@@ -130,13 +120,48 @@ const SALE_EXPENSE_CATEGORIES: SaleExpenseCategory[] = [
   "discount_refund",
 ];
 
+type TFn = Parameters<typeof sealedConditionLabel>[0];
+
+// What a condition reads as: the condition code of a raw copy (NM, LP, ...),
+// the grade of a slab, or the sealed condition and edition.
+function variantLabelOf(t: TFn, card: SaleCard, v: SaleVariant): string {
+  if (card.item_type === "sealed") {
+    // "standard" is the absence of a variant, so it is named only when it is
+    // all there is: "Shrink / 1st Ed", "Shrink", "Standard".
+    const parts = [
+      v.sealedCondition && v.sealedCondition !== "standard" ? sealedConditionLabel(t, v.sealedCondition) : null,
+      v.variantEdition && v.variantEdition !== "standard" ? editionLabel(t, v.variantEdition) : null,
+    ].filter(Boolean);
+    return parts.length > 0 ? parts.join(" / ") : sealedConditionLabel(t, "standard");
+  }
+  if ((v.psaGrade ?? 0) > 0) return `PSA ${v.psaGrade}`;
+  return v.conditionCode ?? (v.conditionId != null ? `#${v.conditionId}` : "?");
+}
+
+// Saved sell-lot drafts key their per-line fields by the old per-leg key.
+function rekeyStored<V>(rec: Record<string, V> | undefined): Record<string, V> {
+  return Object.fromEntries(Object.entries(rec ?? {}).map(([k, v]) => [variantKeyFromStored(k), v]));
+}
+
+// Move one line's field to a new key when a lot line switches condition.
+function moveKey<V>(rec: Record<string, V>, from: string, to: string, value?: V): Record<string, V> {
+  const { [from]: old, ...rest } = rec;
+  const next = value !== undefined ? value : old;
+  return next === undefined ? rest : { ...rest, [to]: next };
+}
+
 
 export default function SalesTab({ tripId }: { tripId: number }) {
   const { t } = useTranslation();
   const { saving, save } = useSaving();
   const [holdings, setHoldings] = useState<Holding[]>([]);
   const [sales, setSales] = useState<SaleRow[]>([]);
-  const [sel, setSel] = useState<Holding | null>(null);
+  // The single-sale dialog: the card, the condition picked in it, and the leg
+  // the sale is filed under.
+  const [sel, setSel] = useState<SaleCard | null>(null);
+  const [selVariantKey, setSelVariantKey] = useState<string | null>(null);
+  const [saleLeg, setSaleLeg] = useState("import");
+  const [conditions, setConditions] = useState<ReadonlyMap<number, ConditionInfo>>(new Map());
   const [qty, setQty] = useState("");
   const [currency, setCurrency] = useState("USD");
   const [proceeds, setProceeds] = useState("");
@@ -307,7 +332,21 @@ export default function SalesTab({ tripId }: { tripId: number }) {
     setCustomers((data as CustomerLite[]) ?? []);
   }, []);
 
-  useEffect(() => { fetchHoldings(); fetchSales(); fetchCustomers(); }, [fetchHoldings, fetchSales, fetchCustomers]);
+  // Condition codes and tiers, to name each condition and order them best first.
+  const fetchConditions = useCallback(async () => {
+    const supabase = createClient();
+    try {
+      const rows = await selectAll<{ condition_id: number; code: string; tier: number }>(
+        () => supabase.from("conditions").select("condition_id, code, tier"),
+        ["condition_id"],
+      );
+      setConditions(new Map(rows.map((c) => [c.condition_id, { code: c.code, tier: c.tier }])));
+    } catch {
+      // Without them a condition reads as its id; the sale itself is unaffected.
+    }
+  }, []);
+
+  useEffect(() => { fetchHoldings(); fetchSales(); fetchCustomers(); fetchConditions(); }, [fetchHoldings, fetchSales, fetchCustomers, fetchConditions]);
 
   // Restore an in-progress lot sale after an accidental refresh (once, on mount).
   // Selections are holdingKey strings that re-resolve against holdings whenever
@@ -315,8 +354,8 @@ export default function SalesTab({ tripId }: { tripId: number }) {
   useEffect(() => {
     const draft = loadSellLotDraft(tripId);
     if (draft) {
-      setSelected(new Set(draft.selected));
-      setLotQty(draft.lotQty ?? {});
+      setSelected(new Set(draft.selected.map(variantKeyFromStored)));
+      setLotQty(rekeyStored(draft.lotQty));
       setLotGross(draft.lotGross ?? "");
       setLotFees(draft.lotFees ?? "0");
       setLotCurrency(draft.lotCurrency ?? "USD");
@@ -324,9 +363,9 @@ export default function SalesTab({ tripId }: { tripId: number }) {
       if (draft.lotDate) setLotDate(draft.lotDate);
       setLotAllocationMethod(draft.lotAllocationMethod ?? "market_value");
       setLotExpenseCategory(draft.lotExpenseCategory ?? "platform_fee");
-      setLotItemExpenses(draft.lotItemExpenses ?? {});
-      setLotItemExpenseCategories(draft.lotItemExpenseCategories ?? {});
-      setLotExplicitGross(draft.lotExplicitGross ?? {});
+      setLotItemExpenses(rekeyStored(draft.lotItemExpenses));
+      setLotItemExpenseCategories(rekeyStored(draft.lotItemExpenseCategories));
+      setLotExplicitGross(rekeyStored(draft.lotExplicitGross));
       setLotCustomerId(draft.lotCustomerId ?? null);
       setLotOpen(!!draft.lotOpen);
     }
@@ -359,25 +398,43 @@ export default function SalesTab({ tripId }: { tripId: number }) {
     </select>
   );
 
-  function openSale(h: Holding) {
-    setSel(h);
+  // The leg labels the sale and picks the default currency (export sells in yen).
+  function pickLeg(leg: string) {
+    setSaleLeg(leg);
+    setCurrency(leg === "export" ? "JPY" : "USD");
+  }
+
+  // The dialog opens on the card's best condition, so the best copy is the
+  // default sale (operator rule: sell the near-mint copy first).
+  function openSale(card: SaleCard) {
+    const best = card.variants[0];
+    setSel(card);
+    setSelVariantKey(best.key);
+    pickLeg(defaultLegOf(best));
     // Quantity is intentionally blank. A silent default of one made a
     // multi-copy physical sale easy to under-record in the inventory ledger.
     setQty(""); setProceeds(""); setFees("0"); setSaleCustomerId(null);
-    setCurrency(h.leg === "export" ? "JPY" : "USD");
   }
 
+  function pickVariant(v: SaleVariant) {
+    setSelVariantKey(v.key);
+    const leg = defaultLegOf(v);
+    if (leg !== saleLeg) pickLeg(leg);
+  }
+
+  const selVariant = sel ? sel.variants.find((v) => v.key === selVariantKey) ?? sel.variants[0] : null;
+
   async function recordSale() {
-    if (!sel) return;
-    const saleQuantity = parseSaleQuantity(qty, sel.qty_on_hand);
+    if (!sel || !selVariant) return;
+    const saleQuantity = parseSaleQuantity(qty, selVariant.qty);
     if (saleQuantity == null) return;
     const supabase = createClient();
-    const isExport = sel.leg === "export";
+    const isExport = saleLeg === "export";
     const native = isExport && currency.toUpperCase() !== "USD";
     const grossUsd = native ? Math.round(Number(proceeds) * Number(fx) * 100) / 100 : Number(proceeds);
     const common = {
       p_quantity: saleQuantity, p_gross_usd: native ? 0 : grossUsd, p_fees_usd: Number(fees) || 0,
-      p_sold_at: soldAt, p_leg: sel.leg,
+      p_sold_at: soldAt, p_leg: saleLeg,
       p_orig_currency: native ? currency.toUpperCase() : null,
       p_proceeds_orig: native ? Number(proceeds) : null,
       p_fx_rate: native ? Number(fx) : 1,
@@ -385,12 +442,12 @@ export default function SalesTab({ tripId }: { tripId: number }) {
     const ok = await save(async () => {
       const res = await (sel.item_type === "sealed"
         ? supabase.rpc("record_sealed_sale", {
-            p_product_id: sel.product_id, p_sealed_condition: sel.sealed_condition,
-            p_variant_edition: sel.variant_edition, ...common,
+            p_product_id: sel.product_id, p_sealed_condition: selVariant.sealedCondition,
+            p_variant_edition: selVariant.variantEdition, ...common,
           })
         : supabase.rpc("record_sale", {
-            p_game: sel.game, p_card_id: sel.card_id, p_condition_id: sel.condition_id,
-            p_psa_grade: sel.psa_grade ?? 0, ...common,
+            p_game: sel.game, p_card_id: sel.card_id, p_condition_id: selVariant.conditionId,
+            p_psa_grade: selVariant.psaGrade ?? 0, ...common,
           }));
       if (res.error) return res;
       // Attribute the fresh sale to the picked buyer (best-effort second step).
@@ -487,40 +544,59 @@ export default function SalesTab({ tripId }: { tripId: number }) {
     await fetchHoldings(); await fetchSales();
   }
 
-  const native = sel?.leg === "export" && currency.toUpperCase() !== "USD";
+  const native = !!sel && saleLeg === "export" && currency.toUpperCase() !== "USD";
 
+  // ---- what can be sold: one entry per card, its conditions inside ----
+  const cards = useMemo(() => groupHoldings(holdings, conditions), [holdings, conditions]);
+  type LotEntry = { card: SaleCard; variant: SaleVariant };
+  const variantIndex = useMemo(() => {
+    const m = new Map<string, LotEntry>();
+    for (const card of cards) for (const variant of card.variants) m.set(variant.key, { card, variant });
+    return m;
+  }, [cards]);
   // ---- lot sale ----
-  const holdingKey = (h: Holding) =>
-    `${h.game}-${h.card_id ?? h.product_id}-${h.condition_id ?? h.sealed_condition}-${h.psa_grade ?? h.variant_edition}-${h.leg}`;
-  const selectedHoldings = holdings.filter((h) => selected.has(holdingKey(h)));
-  // Holdings in the shape the TCGplayer-CSV matcher needs (keyed by holdingKey).
+  // `selected` holds condition (variant) keys, so one lot can carry two
+  // conditions of one card; ticking a card adds its best condition.
+  const selectedEntries = useMemo<LotEntry[]>(
+    () => cards.flatMap((card) => card.variants.filter((v) => selected.has(v.key)).map((variant) => ({ card, variant }))),
+    [cards, selected],
+  );
+  // Conditions in the shape the TCGplayer-CSV matcher needs (keyed by variant).
   const matchableHoldings: MatchableHolding[] = useMemo(
-    () => holdings.map((h) => ({
-      key: holdingKey(h),
-      card_id: h.card_id,
-      set_code: h.set_code,
-      card_number: h.card_number,
-      name: h.name,
-      englishName: h.englishName,
-      leg: h.leg,
-      qty_on_hand: h.qty_on_hand,
-    })),
-    [holdings],
+    () => cards.flatMap((card) => card.variants.map((v) => ({
+      key: v.key,
+      cardKey: card.key,
+      card_id: card.card_id,
+      set_code: card.set_code,
+      card_number: card.card_number,
+      name: card.name,
+      englishName: card.englishName,
+      leg: defaultLegOf(v),
+      qty_on_hand: v.qty,
+      conditionCode: v.conditionCode,
+      conditionLabel: variantLabelOf(t, card, v),
+    }))),
+    [cards, t],
   );
   // The label this sale is filed under, and the default currency. It no longer
   // constrains what may be selected: with 000501 a lot sale may span both legs,
   // and FIFO consumes by acquisition date across all of them.
-  const selectedLeg = selectedHoldings[0]?.leg ?? null;
-  const mixedLegs = new Set(selectedHoldings.map((h) => h.leg)).size > 1;
-  const label = (h: Holding) => getCardDisplayName({ regional_name: h.name, english_name: h.englishName }, language);
-  // The disambiguating identity for a holding: set code + card number (singles)
-  // or set + condition/edition (sealed). Two same-name printings are only told
-  // apart by this, so the sell dialogs must show it, not the name alone.
-  const holdingMeta = (h: Holding) =>
-    h.item_type === "sealed"
-      ? [h.set_code, [h.sealed_condition, h.variant_edition].filter(Boolean).join("/")].filter(Boolean).join(" · ")
-      : cardMeta(h.set_code, h.card_number, viewVariantLabel(h));
-  const qtyOf = (h: Holding) => Math.max(1, Math.min(h.qty_on_hand, Math.floor(Number(lotQty[holdingKey(h)]) || h.qty_on_hand)));
+  const selectedLeg = selectedEntries.length > 0 ? defaultLegOf(selectedEntries[0].variant) : null;
+  const mixedLegs = new Set(selectedEntries.flatMap((e) => e.variant.legs.map((l) => l.leg))).size > 1;
+  const label = (c: { name: string; englishName: string | null }) => getCardDisplayName({ regional_name: c.name, english_name: c.englishName }, language);
+  // The disambiguating identity for a card: set code + card number (singles)
+  // or set code (sealed). Two same-name printings are only told apart by
+  // this, so the sell dialogs must show it, not the name alone.
+  const cardMetaOf = (card: SaleCard) =>
+    card.item_type === "sealed" ? card.set_code : cardMeta(card.set_code, card.card_number, viewVariantLabel(card));
+  const legName = (leg: string) => t(leg === "export" ? "trips.legExport" : "trips.legImport");
+  // One badge per condition held; the count only when there is more than one.
+  const conditionBadges = (card: SaleCard) => card.variants.map((v) => (
+    <Badge key={v.key} variant="outline" className="text-[10px]">
+      {variantLabelOf(t, card, v)}{card.variants.length > 1 ? ` ×${v.qty}` : ""}
+    </Badge>
+  ));
+  const qtyOf = (v: SaleVariant) => Math.max(1, Math.min(v.qty, Math.floor(Number(lotQty[v.key]) || v.qty)));
 
   function setSort(col: "name" | "leg" | "qty" | "avg") {
     if (sortCol === col) setSortAsc((a) => !a);
@@ -537,15 +613,15 @@ export default function SalesTab({ tripId }: { tripId: number }) {
     </TableHead>
   );
   const sorted = useMemo(() => {
-    if (!sortCol) return holdings;
+    if (!sortCol) return cards;
     const dir = sortAsc ? 1 : -1;
-    const val = (h: Holding): string | number =>
-      sortCol === "name" ? getCardDisplayName({ regional_name: h.name, english_name: h.englishName }, language).toLowerCase()
-      : sortCol === "leg" ? h.leg
-      : sortCol === "qty" ? h.qty_on_hand
-      : Number(h.avg_cost_usd);
-    return [...holdings].sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
-  }, [holdings, sortCol, sortAsc, language]);
+    const val = (c: SaleCard): string | number =>
+      sortCol === "name" ? getCardDisplayName({ regional_name: c.name, english_name: c.englishName }, language).toLowerCase()
+      : sortCol === "leg" ? c.legs[0] ?? ""
+      : sortCol === "qty" ? c.qty
+      : c.avgCost;
+    return [...cards].sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
+  }, [cards, sortCol, sortAsc, language]);
 
   type HCol = "name" | "date" | "qty" | "gross" | "cogs" | "margin" | "marginPct";
   function setHSort(col: HCol) {
@@ -681,9 +757,26 @@ export default function SalesTab({ tripId }: { tripId: number }) {
     );
   };
 
-  function toggle(h: Holding) {
-    const k = holdingKey(h);
-    setSelected((prev) => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const cardSelected = (card: SaleCard) => card.variants.some((v) => selected.has(v.key));
+  // Ticking a card adds its best condition; unticking drops every condition of it.
+  function toggle(card: SaleCard) {
+    setSelected((prev) => {
+      const n = new Set(prev);
+      if (card.variants.some((v) => n.has(v.key))) for (const v of card.variants) n.delete(v.key);
+      else n.add(card.variants[0].key);
+      return n;
+    });
+  }
+  // A lot line switches condition: re-key the line and carry its fields over,
+  // capping the quantity at what the new condition holds.
+  function switchLotVariant(from: string, to: string) {
+    if (from === to) return;
+    const target = variantIndex.get(to)?.variant;
+    setSelected((prev) => { const n = new Set(prev); n.delete(from); n.add(to); return n; });
+    setLotQty((p) => moveKey(p, from, to, target ? String(Math.min(Number(p[from]) || target.qty, target.qty)) : undefined));
+    setLotExplicitGross((p) => moveKey(p, from, to));
+    setLotItemExpenses((p) => moveKey(p, from, to));
+    setLotItemExpenseCategories((p) => moveKey(p, from, to));
   }
   // Stage a sell lot from a TCGplayer collection CSV: match rows to holdings,
   // preselect them with the CSV quantities/prices, and open the lot dialog for
@@ -718,7 +811,10 @@ export default function SalesTab({ tripId }: { tripId: number }) {
     setLotCustomerId(null);
     // CSV prices are USD regardless of where the holdings originated. Unpriced
     // imports keep the manual sale's leg-based currency default for review.
-    const legs = new Set(entries.map((e) => holdings.find((h) => holdingKey(h) === e.holdingKey)?.leg).filter(Boolean));
+    const legs = new Set(entries.flatMap((e) => {
+      const hit = variantIndex.get(e.holdingKey);
+      return hit ? [defaultLegOf(hit.variant)] : [];
+    }));
     const oneLeg = legs.size === 1 ? [...legs][0] : null;
     setLotCurrency(hasAllPrices ? "USD" : oneLeg === "export" ? "JPY" : "USD");
     if (hasAllPrices) {
@@ -736,9 +832,9 @@ export default function SalesTab({ tripId }: { tripId: number }) {
     const itemExpense: Record<string, string> = {};
     const itemCategory: Record<string, SaleExpenseCategory> = {};
     const explicitGross: Record<string, string> = {};
-    for (const h of selectedHoldings) {
-      const key = holdingKey(h);
-      q[key] = String(h.qty_on_hand);
+    for (const { variant } of selectedEntries) {
+      const key = variant.key;
+      q[key] = String(variant.qty);
       itemExpense[key] = "";
       itemCategory[key] = "shipping";
       explicitGross[key] = "";
@@ -756,22 +852,22 @@ export default function SalesTab({ tripId }: { tripId: number }) {
 
 
   async function recordLotSale() {
-    const items = selectedHoldings;
+    const items = selectedEntries;
     if (items.length === 0) return;
     const supabase = createClient();
     const isNative = selectedLeg === "export" && lotCurrency.toUpperCase() !== "USD";
     const request = buildSaleLotRequestShape({
-      items: items.map((holding) => ({
-        key: holdingKey(holding),
-        kind: holding.item_type,
-        game: holding.game,
-        cardId: holding.card_id,
-        productId: holding.product_id,
-        conditionId: holding.condition_id,
-        psaGrade: holding.psa_grade,
-        sealedCondition: holding.sealed_condition,
-        variantEdition: holding.variant_edition,
-        quantity: qtyOf(holding),
+      items: items.map(({ card, variant }) => ({
+        key: variant.key,
+        kind: card.item_type,
+        game: card.game,
+        cardId: card.card_id,
+        productId: card.product_id,
+        conditionId: variant.conditionId,
+        psaGrade: variant.psaGrade,
+        sealedCondition: variant.sealedCondition,
+        variantEdition: variant.variantEdition,
+        quantity: qtyOf(variant),
       })),
       allocationMethod: lotAllocationMethod,
       explicitGrossByKey: lotExplicitGross,
@@ -780,8 +876,8 @@ export default function SalesTab({ tripId }: { tripId: number }) {
         amount: lotFees,
       },
       itemExpensesByKey: Object.fromEntries(
-        items.map((holding) => {
-          const key = holdingKey(holding);
+        items.map(({ variant }) => {
+          const key = variant.key;
           return [
             key,
             {
@@ -804,7 +900,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
       if (res.error) return res;
       const grp = (res.data as { sale_group: number }[] | null)?.[0]?.sale_group;
       if (lotCustomerId && grp != null) {
-        for (const g of new Set(items.map((h) => h.game))) {
+        for (const g of new Set(items.map((e) => e.card.game))) {
           const r2 = await supabase.rpc("set_lot_customer", { p_game: g, p_sale_group: grp, p_customer_id: lotCustomerId });
           if (r2.error) return r2;
         }
@@ -826,12 +922,12 @@ export default function SalesTab({ tripId }: { tripId: number }) {
     lotAllocationMethod !== "explicit_prices" ||
     explicitGrossMatches(
       lotGross,
-      selectedHoldings.map((holding) =>
-        lotExplicitGross[holdingKey(holding)]),
+      selectedEntries.map(({ variant }) =>
+        lotExplicitGross[variant.key]),
     );
-  const lotExplicitTotal = selectedHoldings.reduce(
-    (sum, holding) =>
-      sum + Math.round((Number(lotExplicitGross[holdingKey(holding)]) || 0) * 100),
+  const lotExplicitTotal = selectedEntries.reduce(
+    (sum, { variant }) =>
+      sum + Math.round((Number(lotExplicitGross[variant.key]) || 0) * 100),
     0,
   ) / 100;
 
@@ -840,8 +936,8 @@ export default function SalesTab({ tripId }: { tripId: number }) {
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="text-base font-semibold">{t("trips.recordSale")}</h2>
         <div className="flex flex-wrap items-center gap-2">
-          {selected.size > 0 && (
-            <Button size="sm" onClick={openLot}>{t("trips.sellLot", { n: selected.size })}</Button>
+          {selectedEntries.length > 0 && (
+            <Button size="sm" onClick={openLot}>{t("trips.sellLot", { n: selectedEntries.length })}</Button>
           )}
           <Button size="sm" variant="outline" onClick={() => setTcgImportOpen(true)}>{t("trips.tcgCsvImport")}</Button>
           <Button size="sm" variant="outline" onClick={() => setBulkOpen(true)}>{t("trips.bulkSale")}</Button>
@@ -869,16 +965,17 @@ export default function SalesTab({ tripId }: { tripId: number }) {
 
       {viewMode === "grid" ? (
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6">
-          {sorted.map((h) => {
-            // Leg is a sourcing label, not a pool boundary: a sale may draw from
-            // both (backend 000501). Nothing here disables a holding by its leg.
-            const disabled = false;
+          {sorted.map((card) => {
+            // One tile per card; its conditions are badges, and the sale
+            // dialog picks between them. Leg is a sourcing label, not a pool
+            // boundary (backend 000501), so it never splits or disables a tile.
+            const on = cardSelected(card);
             return (
-              <Card key={holdingKey(h)} size="sm" className={`gap-0 overflow-hidden !py-0 ${selected.has(holdingKey(h)) ? "ring-2 ring-primary" : ""}`}>
+              <Card key={card.key} size="sm" className={`gap-0 overflow-hidden !py-0 ${on ? "ring-2 ring-primary" : ""}`}>
                 <div className="relative">
-                  {h.imageUrl ? (
+                  {card.imageUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={h.imageUrl} alt={label(h)} loading="lazy" className="aspect-[5/7] w-full object-cover" />
+                    <img src={card.imageUrl} alt={label(card)} loading="lazy" className="aspect-[5/7] w-full object-cover" />
                   ) : (
                     <div className="flex aspect-[5/7] w-full items-center justify-center bg-muted"><ImageOff className="size-8 text-muted-foreground" /></div>
                   )}
@@ -886,25 +983,24 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                     className="absolute left-0 top-0 flex size-11 cursor-pointer items-start justify-start p-2"
                     title={t("trips.sellLotHint")}
                   >
-                    <input type="checkbox" checked={selected.has(holdingKey(h))} disabled={disabled}
-                      onChange={() => toggle(h)} className="size-4" />
+                    <input type="checkbox" checked={on} onChange={() => toggle(card)} className="size-4" />
                     <span className="sr-only">{t("trips.sellLotHint")}</span>
                   </label>
                 </div>
                 <CardContent className="space-y-1 p-2">
-                  <div className="truncate text-xs font-medium">{label(h)}</div>
-                  {h.item_type !== "sealed" && <div className="truncate text-[10px] text-muted-foreground">{cardMeta(h.set_code, h.card_number, viewVariantLabel(h))}</div>}
-                  <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                    <Badge variant="secondary" className="text-[10px]">{t(h.leg === "export" ? "trips.legExport" : "trips.legImport")}</Badge>
-                    <span className="truncate">{h.item_type === "sealed" ? `${h.sealed_condition}/${h.variant_edition}` : h.psa_grade ? `PSA ${h.psa_grade}` : ""}</span>
+                  <div className="truncate text-xs font-medium">{label(card)}</div>
+                  {card.item_type !== "sealed" && <div className="truncate text-[10px] text-muted-foreground">{cardMetaOf(card)}</div>}
+                  <div className="flex flex-wrap items-center gap-1">
+                    {card.legs.map((leg) => <Badge key={leg} variant="secondary" className="text-[10px]">{legName(leg)}</Badge>)}
+                    {conditionBadges(card)}
                   </div>
-                  <div className="flex items-center justify-between text-xs"><span>×{h.qty_on_hand}</span><span>{formatUsd(Number(h.avg_cost_usd))}</span></div>
-                  <Button size="sm" variant="outline" className="min-h-11 w-full sm:min-h-7" onClick={() => openSale(h)}>{t("trips.recordSale")}</Button>
+                  <div className="flex items-center justify-between text-xs"><span>×{card.qty}</span><span>{formatUsd(card.avgCost)}</span></div>
+                  <Button size="sm" variant="outline" className="min-h-11 w-full sm:min-h-7" onClick={() => openSale(card)}>{t("trips.recordSale")}</Button>
                 </CardContent>
               </Card>
             );
           })}
-          {holdings.length === 0 && <p className="col-span-full text-sm text-muted-foreground">{t("trips.empty")}</p>}
+          {cards.length === 0 && <p className="col-span-full text-sm text-muted-foreground">{t("trips.empty")}</p>}
         </div>
       ) : (
       <Table>
@@ -919,29 +1015,34 @@ export default function SalesTab({ tripId }: { tripId: number }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {sorted.map((h) => (
-            <TableRow key={holdingKey(h)}>
+          {sorted.map((card) => (
+            <TableRow key={card.key}>
               <TableCell className="p-0">
                 <label className="flex size-11 cursor-pointer items-center justify-center sm:size-8" title={t("trips.sellLotHint")}>
-                  <input type="checkbox" checked={selected.has(holdingKey(h))}
-                    onChange={() => toggle(h)} />
+                  <input type="checkbox" checked={cardSelected(card)}
+                    onChange={() => toggle(card)} />
                   <span className="sr-only">{t("trips.sellLotHint")}</span>
                 </label>
               </TableCell>
-              <TableCell className="truncate max-w-[280px]">
-                {label(h)} <span className="text-muted-foreground">· {cardMeta(h.set_code, h.card_number, viewVariantLabel(h))}</span>
-                {h.item_type === "sealed" && <span className="text-muted-foreground"> ({h.sealed_condition}/{h.variant_edition})</span>}
-                {h.psa_grade ? <span className="text-muted-foreground"> PSA {h.psa_grade}</span> : ""}
+              <TableCell className="max-w-[320px]">
+                <div className="truncate">
+                  {label(card)} <span className="text-muted-foreground">· {cardMetaOf(card)}</span>
+                </div>
+                <div className="mt-0.5 flex flex-wrap gap-1">{conditionBadges(card)}</div>
               </TableCell>
-              <TableCell><Badge variant="secondary" className="text-[10px]">{t(h.leg === "export" ? "trips.legExport" : "trips.legImport")}</Badge></TableCell>
-              <TableCell>{h.qty_on_hand}</TableCell>
-              <TableCell>{formatUsd(Number(h.avg_cost_usd))}</TableCell>
               <TableCell>
-                <Button size="sm" variant="outline" onClick={() => openSale(h)}>{t("trips.recordSale")}</Button>
+                <div className="flex flex-wrap gap-1">
+                  {card.legs.map((leg) => <Badge key={leg} variant="secondary" className="text-[10px]">{legName(leg)}</Badge>)}
+                </div>
+              </TableCell>
+              <TableCell>{card.qty}</TableCell>
+              <TableCell>{formatUsd(card.avgCost)}</TableCell>
+              <TableCell>
+                <Button size="sm" variant="outline" onClick={() => openSale(card)}>{t("trips.recordSale")}</Button>
               </TableCell>
             </TableRow>
           ))}
-          {holdings.length === 0 && (
+          {cards.length === 0 && (
             <TableRow><TableCell colSpan={6} className="text-muted-foreground">{t("trips.empty")}</TableCell></TableRow>
           )}
         </TableBody>
@@ -1207,23 +1308,59 @@ export default function SalesTab({ tripId }: { tripId: number }) {
       <Dialog open={!!sel} onOpenChange={(o) => !o && setSel(null)}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>{sel?.name}</DialogTitle>
-            {sel && <DialogDescription>{[holdingMeta(sel), sel.psa_grade ? `PSA ${sel.psa_grade}` : null].filter(Boolean).join(" · ")}</DialogDescription>}
+            <DialogTitle>{sel ? label(sel) : ""}</DialogTitle>
+            {sel && selVariant && (
+              <DialogDescription>
+                {[
+                  cardMetaOf(sel),
+                  // One condition: name it here, with its count and cost; no picker.
+                  sel.variants.length === 1
+                    ? `${variantLabelOf(t, sel, selVariant)} ×${selVariant.qty} · ${t("trips.saleAvgCost", { cost: formatUsd(selVariant.avgCost) })}`
+                    : null,
+                ].filter(Boolean).join(" · ")}
+              </DialogDescription>
+            )}
           </DialogHeader>
+          {sel && selVariant && sel.variants.length > 1 && (
+            <div role="radiogroup" aria-label={t("trips.saleCondition")} className="space-y-1">
+              <div className="flex justify-between px-1 text-xs text-muted-foreground">
+                <span>{t("trips.saleCondition")}</span>
+                <span>{t("trips.avgCost")}</span>
+              </div>
+              {sel.variants.map((v) => {
+                const on = v.key === selVariant.key;
+                return (
+                  <label key={v.key} className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-md border px-3 text-sm sm:min-h-9 ${on ? "border-primary bg-primary/10" : ""}`}>
+                    <input type="radio" name="sale-condition" value={v.key} checked={on} onChange={() => pickVariant(v)} className="size-4" />
+                    <span className="min-w-12 font-medium">{variantLabelOf(t, sel, v)}</span>
+                    <span className="text-muted-foreground">×{v.qty}</span>
+                    <span className="ml-auto tabular-nums">{formatUsd(v.avgCost)}</span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
           <FieldGroup>
-            <Field><Label>{t("trips.saleQty")} · {t("trips.sellRemaining", { n: sel?.qty_on_hand ?? 0 })}</Label>
+            {selVariant && selVariant.legs.length > 1 && (
+              <Field><Label>{t("trips.saleFiledUnder")}</Label>
+                <select value={saleLeg} onChange={(e) => pickLeg(e.target.value)}
+                  className="min-h-11 w-full rounded-md border bg-background px-3 text-sm sm:min-h-9">
+                  {selVariant.legs.map((l) => <option key={l.leg} value={l.leg}>{legName(l.leg)} ({l.qty})</option>)}
+                </select></Field>
+            )}
+            <Field><Label>{t("trips.saleQty")} · {t("trips.sellRemaining", { n: selVariant?.qty ?? 0 })}</Label>
               <Input
                 type="number"
                 inputMode="numeric"
                 min={1}
-                max={sel?.qty_on_hand}
+                max={selVariant?.qty}
                 step={1}
                 placeholder="1"
                 value={qty}
-                aria-invalid={(qty !== "" && parseSaleQuantity(qty, sel?.qty_on_hand ?? 0) == null) || undefined}
+                aria-invalid={(qty !== "" && parseSaleQuantity(qty, selVariant?.qty ?? 0) == null) || undefined}
                 onChange={(e) => setQty(e.target.value)}
               /></Field>
-            {sel?.leg === "export" && (
+            {saleLeg === "export" && (
               <Field><Label>{t("trips.saleCurrency")}</Label>
                 <Input value={currency} onChange={(e) => setCurrency(e.target.value)} /></Field>
             )}
@@ -1247,7 +1384,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
           </FieldGroup>
           <DialogFooter>
             <Button variant="outline" onClick={() => setSel(null)}>{t("trips.cancel")}</Button>
-            <Button disabled={parseSaleQuantity(qty, sel?.qty_on_hand ?? 0) == null || !proceeds || saving} onClick={recordSale}>{saving ? <Loader2 className="size-4 animate-spin" /> : t("trips.recordSale")}</Button>
+            <Button disabled={parseSaleQuantity(qty, selVariant?.qty ?? 0) == null || !proceeds || saving} onClick={recordSale}>{saving ? <Loader2 className="size-4 animate-spin" /> : t("trips.recordSale")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -1271,38 +1408,57 @@ export default function SalesTab({ tripId }: { tripId: number }) {
 
       <Dialog open={lotOpen} onOpenChange={(o) => !o && setLotOpen(false)}>
         <DialogContent className="max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-w-xl">
-          <DialogHeader><DialogTitle>{t("trips.lotSaleTitle", { n: selectedHoldings.length })}</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{t("trips.lotSaleTitle", { n: selectedEntries.length })}</DialogTitle></DialogHeader>
           {mixedLegs && (
             <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
               {t("trips.lotSaleMixedLegs", { leg: selectedLeg === "export" ? t("trips.legExport") : t("trips.legImport") })}
             </p>
           )}
           <div className="max-h-72 space-y-2 overflow-auto rounded-md border p-2 text-sm">
-            {selectedHoldings.map((h) => (
-              <div key={holdingKey(h)} className="space-y-2 rounded-md bg-muted/30 p-2">
-                <div className="truncate font-medium">{[label(h), holdingMeta(h), h.psa_grade ? `PSA ${h.psa_grade}` : null].filter(Boolean).join(" · ")}</div>
+            {selectedEntries.map(({ card, variant: v }) => (
+              <div key={v.key} className="space-y-2 rounded-md bg-muted/30 p-2">
+                <div className="truncate font-medium">{[label(card), cardMetaOf(card), card.variants.length === 1 ? variantLabelOf(t, card, v) : null].filter(Boolean).join(" · ")}</div>
+                {card.variants.length > 1 && (
+                  // The same condition rows as the single sale. A condition
+                  // already on another line of this lot is greyed out.
+                  <div role="radiogroup" aria-label={`${t("trips.saleCondition")}: ${label(card)}`} className="grid grid-cols-2 gap-1">
+                    {card.variants.map((o) => {
+                      const on = o.key === v.key;
+                      const taken = !on && selected.has(o.key);
+                      return (
+                        <label key={o.key} className={`flex min-h-11 items-center gap-2 rounded-md border px-2 text-xs sm:min-h-8 ${on ? "border-primary bg-primary/10" : ""} ${taken ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}>
+                          <input type="radio" name={`lot-condition-${v.key}`} value={o.key} checked={on} disabled={taken}
+                            onChange={() => switchLotVariant(v.key, o.key)} className="size-4" />
+                          <span className="font-medium">{variantLabelOf(t, card, o)}</span>
+                          <span className="text-muted-foreground">×{o.qty}</span>
+                          <span className="ml-auto tabular-nums">{formatUsd(o.avgCost)}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
                 <div className={`grid gap-2 ${lotAllocationMethod === "explicit_prices" ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-1 sm:grid-cols-3"}`}>
                   <label className="space-y-1 text-xs">
-                    <span className="text-muted-foreground">{t("trips.saleQty")} / {h.qty_on_hand}</span>
-                    <Input type="number" min={1} max={h.qty_on_hand}
-                      value={lotQty[holdingKey(h)] ?? String(h.qty_on_hand)}
-                      onChange={(e) => setLotQty((p) => ({ ...p, [holdingKey(h)]: e.target.value }))}
+                    <span className="text-muted-foreground">{t("trips.saleQty")} / {v.qty}</span>
+                    <Input type="number" min={1} max={v.qty}
+                      value={lotQty[v.key] ?? String(v.qty)}
+                      onChange={(e) => setLotQty((p) => ({ ...p, [v.key]: e.target.value }))}
                       className="min-h-11" />
                   </label>
                   {lotAllocationMethod === "explicit_prices" && (
                     <label className="space-y-1 text-xs">
                       <span className="text-muted-foreground">{t("trips.explicitGross")}</span>
                       <Input type="number" min={0} step="0.01"
-                        value={lotExplicitGross[holdingKey(h)] ?? ""}
-                        onChange={(e) => setLotExplicitGross((p) => ({ ...p, [holdingKey(h)]: e.target.value }))}
+                        value={lotExplicitGross[v.key] ?? ""}
+                        onChange={(e) => setLotExplicitGross((p) => ({ ...p, [v.key]: e.target.value }))}
                         className="min-h-11" />
                     </label>
                   )}
                   <label className="space-y-1 text-xs">
                     <span className="text-muted-foreground">{t("trips.itemExpenseCategory")}</span>
                     <select
-                      value={lotItemExpenseCategories[holdingKey(h)] ?? "shipping"}
-                      onChange={(e) => setLotItemExpenseCategories((p) => ({ ...p, [holdingKey(h)]: e.target.value as SaleExpenseCategory }))}
+                      value={lotItemExpenseCategories[v.key] ?? "shipping"}
+                      onChange={(e) => setLotItemExpenseCategories((p) => ({ ...p, [v.key]: e.target.value as SaleExpenseCategory }))}
                       className="min-h-11 w-full rounded-md border bg-background px-3"
                     >
                       {SALE_EXPENSE_CATEGORIES.map((category) => (
@@ -1313,8 +1469,8 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                   <label className="space-y-1 text-xs">
                     <span className="text-muted-foreground">{t("trips.itemExpense")}</span>
                     <Input type="number" min={0} step="0.01"
-                      value={lotItemExpenses[holdingKey(h)] ?? ""}
-                      onChange={(e) => setLotItemExpenses((p) => ({ ...p, [holdingKey(h)]: e.target.value }))}
+                      value={lotItemExpenses[v.key] ?? ""}
+                      onChange={(e) => setLotItemExpenses((p) => ({ ...p, [v.key]: e.target.value }))}
                       className="min-h-11" />
                   </label>
                 </div>
