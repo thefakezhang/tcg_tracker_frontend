@@ -205,7 +205,7 @@ export default function TcgplayerImportDialog({ open, onOpenChange, holdings, on
                           {match.status === "matched" && (
                             <span className="text-emerald-600 dark:text-emerald-400">
                               {match.holding!.englishName || match.holding!.name}
-                              <span className="block text-muted-foreground">{match.holding!.set_code} {match.holding!.card_number} · {t(match.holding!.leg === "export" ? "trips.legExport" : "trips.legImport")} · {t("inventory.ownedQty")} {match.holding!.qty_on_hand}</span>
+                              <span className="block text-muted-foreground">{[`${match.holding!.set_code} ${match.holding!.card_number ?? ""}`.trim(), match.holding!.conditionLabel, t(match.holding!.leg === "export" ? "trips.legExport" : "trips.legImport"), `${t("inventory.ownedQty")} ${match.holding!.qty_on_hand}`].filter(Boolean).join(" · ")}</span>
                             </span>
                           )}
                           {match.status === "ambiguous" && (
@@ -220,11 +220,11 @@ export default function TcgplayerImportDialog({ open, onOpenChange, holdings, on
                                 <option value="">{t("trips.tcgCsvPickCandidate")}</option>
                                 {match.candidates.map((c) => (
                                   <option key={c.key} value={c.key}>
-                                    {(c.englishName || c.name) ?? ""} · {c.set_code} {c.card_number} · {t(c.leg === "export" ? "trips.legExport" : "trips.legImport")} · {t("inventory.ownedQty")} {c.qty_on_hand}
+                                    {[(c.englishName || c.name) ?? "", `${c.set_code} ${c.card_number ?? ""}`.trim(), c.conditionLabel, t(c.leg === "export" ? "trips.legExport" : "trips.legImport"), `${t("inventory.ownedQty")} ${c.qty_on_hand}`].filter(Boolean).join(" · ")}
                                   </option>
                                 ))}
                               </select>
-                              {resolved && <span className="mt-0.5 block text-emerald-600 dark:text-emerald-400">{resolved.englishName || resolved.name}</span>}
+                              {resolved && <span className="mt-0.5 block text-emerald-600 dark:text-emerald-400">{[resolved.englishName || resolved.name, resolved.conditionLabel].filter(Boolean).join(" · ")}</span>}
                             </span>
                           )}
                           {match.status === "none" && <span className="text-muted-foreground">{t("trips.tcgCsvNoMatch")}</span>}

@@ -27,6 +27,7 @@ vi.mock("@/lib/supabase/client", () => ({
           }));
         }
         if (table === "exchange_rates") return [{ from_currency: "JPY", to_currency: "USD", rate: 0.0067 }];
+        if (table === "conditions") return [{ condition_id: 1, code: "NM", tier: 1 }, { condition_id: 2, code: "LP", tier: 2 }];
         if (table === "sales_ledger_v" || table === "customers") return [];
         throw new Error(`Unexpected read: ${table}`);
       };
@@ -159,7 +160,7 @@ describe("Sales CSV import journey", () => {
     const stageButton = within(importer).getByRole("button", { name: "Stage 0 for review" });
     expect(stageButton.hasAttribute("disabled")).toBe(true);
     const picker = within(importer).getByRole("option", { name: "Select the holding..." }).parentElement!;
-    fireEvent.change(picker, { target: { value: "mtg-1-1-0-import" } });
+    fireEvent.change(picker, { target: { value: "mtg-1-1-0" } });
     const sale = await stage(importer);
     expect(field(sale, "Total proceeds (USD)").value).toBe("15.00");
     fireEvent.click(within(sale).getByRole("button", { name: "Record sale" }));

@@ -272,7 +272,8 @@ app/
       LotManager.tsx      # Draft acquisition lots: singles, sealed lines, typed costs, finalize
       LotReceipts.tsx     # Receipt photos attached to an acquisition lot (private bucket)
       PnlTab.tsx          # Per-trip P&L by leg (get_trip_pnl RPC)
-      SalesTab.tsx        # Records sale lots (shared/item expenses, allocation method), revenue-only bulk sales + history
+      SalesTab.tsx        # Records sale lots (shared/item expenses, allocation method), revenue-only bulk sales + history; one entry per card, condition picker in the sale dialogs
+      sale-holdings.ts    # Folds per-leg holdings into one SaleCard per card with its conditions (SaleVariant), best first
       BulkSaleDialog.tsx  # Revenue-only bulk sale of untracked cards (record_bulk_sale, backend 000708)
       bulk-sale-model.ts  # Bulk sale request, database-exact USD preview, and history label
       TcgplayerImportDialog.tsx # Stages a sell lot from a TCGplayer collection CSV
@@ -846,7 +847,7 @@ Stale line-reader responses carry a request token and cannot replace the newly s
 - The lot-sale builder no longer disables holdings whose leg differs from the first selection. That guard is what previously forced a liquidation spanning both legs to be recorded as two sales, one of them at $0.00.
 - `selectedLeg` survives as the sale's label and the default currency (`export` defaults to JPY). It no longer constrains selection.
 - When a selection spans both legs the dialog says so: the sale is filed under one label, while COGS still comes from each card's own acquisition, oldest first.
-- `inventory_holdings_v` still returns per-leg rows and the UI still filters on them. The collapsed `inventory_holdings_sku_v` is the economic view and is read by the backend, not here.
+- `inventory_holdings_v` still returns per-leg rows. The Sales tab merges them into one entry per card with its conditions inside (`trip/sale-holdings.ts`, see `docs/lot_inventory_economics.md`), keeping each condition's legs so the sale can still be filed under one. The collapsed `inventory_holdings_sku_v` is the economic view and is read by the backend, not here.
 
 **This depends on backend 000501 being applied.** Without it the UI offers a selection the database will refuse.
 

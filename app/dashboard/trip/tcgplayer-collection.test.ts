@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseCsv, detectColumns, parseCollectionRows } from "./tcgplayer-collection-csv";
-import { numberCore, matchCollectionRow, type MatchableHolding } from "./tcgplayer-collection-match";
+import { numberCore, matchCollectionRow, tcgConditionCode, type MatchableHolding } from "./tcgplayer-collection-match";
 
 const HEADER = "Quantity,Name,Set,Card Number,Condition,Printing,Price";
 const SAMPLE = [
@@ -89,5 +89,44 @@ describe("matchCollectionRow", () => {
     expect(m.status).toBe("ambiguous");
     expect(m.candidates).toHaveLength(2);
     expect(m.holding).toBeNull();
+  });
+
+  it("picks the row's condition among conditions of one card", () => {
+    const held = [
+      holding({ key: "nm", cardKey: "c1", conditionCode: "NM" }),
+      holding({ key: "lp", cardKey: "c1", conditionCode: "LP" }),
+    ];
+    expect(matchCollectionRow({ ...row, condition: "Lightly Played" }, held).holding?.key).toBe("lp");
+    expect(matchCollectionRow({ ...row, condition: "Near Mint Holofoil" }, held).holding?.key).toBe("nm");
+  });
+
+  it("stays ambiguous when the row's condition is not held or unreadable", () => {
+    const held = [
+      holding({ key: "nm", cardKey: "c1", conditionCode: "NM" }),
+      holding({ key: "lp", cardKey: "c1", conditionCode: "LP" }),
+    ];
+    expect(matchCollectionRow({ ...row, condition: "Heavily Played" }, held).status).toBe("ambiguous");
+    expect(matchCollectionRow({ ...row, condition: "" }, held).status).toBe("ambiguous");
+  });
+
+  it("never lets a condition decide between two different cards", () => {
+    const m = matchCollectionRow({ ...row, name: "Mystery", condition: "Near Mint" }, [
+      holding({ key: "a", cardKey: "pokemon-1", conditionCode: "NM" }),
+      holding({ key: "b", cardKey: "mtg-1", conditionCode: "LP" }),
+    ]);
+    expect(m.status).toBe("ambiguous");
+  });
+});
+
+describe("tcgConditionCode", () => {
+  it("reads TCGplayer's names and the short codes", () => {
+    expect(tcgConditionCode("Near Mint")).toBe("NM");
+    expect(tcgConditionCode("Lightly Played Foil")).toBe("LP");
+    expect(tcgConditionCode("moderately played")).toBe("MP");
+    expect(tcgConditionCode("HP")).toBe("HP");
+    expect(tcgConditionCode("Damaged")).toBe("DAMAGED");
+    expect(tcgConditionCode("NM-Mint?")).toBe("NM");
+    expect(tcgConditionCode("Unopened")).toBeNull();
+    expect(tcgConditionCode(null)).toBeNull();
   });
 });
