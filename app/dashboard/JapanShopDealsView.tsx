@@ -89,6 +89,11 @@ export default function JapanShopDealsView() {
                 profit: formatUsdWhole(build.profit_usd),
               })}
             </span>
+            {(build.counts?.rechecked_out ?? 0) > 0 && (
+              <span className="text-xs text-muted-foreground" title={t("jpDeals.recheckedOutHint")}>
+                {t("jpDeals.recheckedOut", { n: String(build.counts.rechecked_out) })}
+              </span>
+            )}
             <span className={cn("text-xs text-muted-foreground", isStaleBuild(build.built_at) && "text-amber-600 dark:text-amber-400")}>
               {t("jpDeals.built", { date: formatDateTime(build.built_at, language) })}
               {isStaleBuild(build.built_at) && ` - ${t("jpDeals.buildStale")}`}
@@ -249,7 +254,8 @@ function DealRow({ row, stale }: { row: JpDealRow; stale: boolean }) {
           className={cn("block text-xs text-muted-foreground", stale && "text-amber-600 dark:text-amber-400")}
           title={stale ? t("jpDeals.readStaleTitle") : undefined}
         >
-          {row.condition_code} · {t("jpDeals.read", { date: formatDateTime(row.ask_observed_at, language) })}
+          {row.condition_code} ·{" "}
+          {t(row.rechecked_at ? "jpDeals.rechecked" : "jpDeals.read", { date: formatDateTime(row.ask_observed_at, language) })}
         </span>
       </TableCell>
       <TableCell className="text-right align-top tabular-nums">
