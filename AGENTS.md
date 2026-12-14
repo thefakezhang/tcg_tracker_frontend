@@ -208,6 +208,8 @@ app/
     MercariTab.tsx        # The `mercari` slug: Leads | Verified switch (?feed=verified), Leads the default
     MercariLeadsView.tsx  # Leads feed: one lane and format at a time, the slab plays and a seller-condition filter, age and photo-check badges, value evidence and multiple, slab-play panel, auctions with their maximum bid, the set's release date with a young-set price warning, fail-closed row parser
     MercariDealsView.tsx  # Verified feed: photo-checked deal publication with exit, economics and reason codes
+    JapanShopDealsView.tsx # Japan shop deals (MTG): the twice-daily build of Near Mint asks at the Japanese shops that clear a US exit, per-shop staleness, new lines (docs/japan_shop_deals.md)
+    mtg-jp-deals.ts       # Japan shop deals row types, filter and sorts, shop summary, new and stale tests
     MtgAliasesTab.tsx     # MTG text-variance alias manager (mtg_card_aliases)
     MtgCardIndex.tsx      # MTG catalog tab of the Card Index
     MtgPrintingBadges.tsx # EN/JP language and foil badges beside an MTG card's name (table, tile, detail)
@@ -1025,6 +1027,7 @@ The authoritative schema is `docs/schema.md` in the backend repository; this tab
 | `sales_ledger_trip_overhead_v` (view) | each non-reversal ledger sale's share of its trip's travel, keyed `(game, sale_id)`; no row means none (backend 000710) |
 | `mercari_published_deals_v` (view) | the Verified Mercari feed: cloud publication of photo-checked deal rows (backend 000596), operator-only |
 | `twitter_buyback_sources()` / `twitter_buyback_buylist(p_source)` (RPCs) | the Buybacks tab's administrator-only read model (backend 000628): per source its accounts, latest tweet and freshness, latest sheet, live bids, poller and auto-accept state; per source its latest buylist rows with card, grade, price, verification, quote time, posts and sheet crop boxes |
+| `mtg_jp_shop_deal_builds` / `mtg_jp_shop_deals_v` | the Japan shop deals list (backend 000711, #3200): one row per build (totals, each shop's oldest read) and every kept build's lines with card, shop, ask, US value and its source, profit, copies and `first_seen_at`; read the newest build's lines by `build_id` |
 | `mercari_leads_v` (view) | the Leads Mercari feed: title-first leads with source kind (fresh lead scan or cold crawl), lane, value (Near Mint or a ladder step below it, backend 000681), basis, sample, multiple, age, edition and finish, match tier, photo-check state, scope and queue band, and latest lead action (backend 000616, 000617, 000623), operator-only |
 
 Sealed enums: `sealed_condition_enum` (shrink/no_shrink/standard), `sealed_edition_enum` (1ed/unlimited/standard).
