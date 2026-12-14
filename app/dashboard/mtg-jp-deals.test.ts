@@ -47,6 +47,7 @@ function row(over: Partial<JpDealRow>): JpDealRow {
     sell_through_60d: 0.2,
     japan_exclusive: false,
     first_seen_at: "2026-12-10T02:00:00Z",
+    rechecked_at: null,
     ...over,
   };
 }

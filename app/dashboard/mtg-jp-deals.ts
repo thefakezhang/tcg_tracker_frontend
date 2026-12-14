@@ -47,6 +47,9 @@ export interface JpDealRow {
   sell_through_60d: number | null;
   japan_exclusive: boolean;
   first_seen_at: string;
+  // When the ask was re-checked on the shop's product page (backend #3201,
+  // migration 000712), null when it is the nightly crawl's.
+  rechecked_at: string | null;
 }
 
 export const JP_DEAL_COLS = [
@@ -54,7 +57,7 @@ export const JP_DEAL_COLS = [
   "foil_type", "art_type", "misc_info", "location_id", "shop", "condition_id", "condition_code",
   "listing_url", "price_jpy", "ask_usd", "ask_observed_at", "available_quantity", "anchor_usd",
   "anchor_source", "anchor_window_days", "anchor_last_sale", "net_usd", "profit_usd", "copies",
-  "copy_cap", "sales_60d", "sell_through_60d", "japan_exclusive", "first_seen_at",
+  "copy_cap", "sales_60d", "sell_through_60d", "japan_exclusive", "first_seen_at", "rechecked_at",
 ].join(",");
 
 // One row of mtg_jp_shop_deal_builds.

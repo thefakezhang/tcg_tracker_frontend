@@ -17,6 +17,7 @@ It is the year-round form of the buy list the operator used on Trip 6 (2026-11-3
 - One chip per shop with its line count, which filters the list. A shop whose oldest line was read more than 36 hours before the build gets an amber dot; Suruga-ya and Hareruya cross it routinely because of how their crawls run (backend #3201 re-checks them).
 - Per line: the card with its language and foil badges, set and number, full art and the catalog's misc word; a New badge for a line that first appeared in the last 24 hours; Japan only for an exclusive printing; the shop, linked to the listing (https only), its condition code and read time; the ask in yen and dollars; profit per copy and the copies worth buying; and, from the `md` width up, the US value, where it came from and the card's 60-day sales.
 - Filters: shop, a card, set or number search, New only; sorts by profit per copy, total profit, newest and cheapest.
+- A line whose ask was re-checked on the shop's product page (Suruga-ya, daily; backend #3201) says "re-checked" with that time instead of "read", and the summary counts the lines a re-check dropped because the shop no longer had its own copy (`counts.rechecked_out`).
 
 The table hides the US value column below `md`; the profit cell carries it in its tooltip.
 Every control is 44 pixels tall on a phone.
