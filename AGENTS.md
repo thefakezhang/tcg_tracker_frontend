@@ -221,7 +221,8 @@ app/
     ReachOutView.tsx      # Customers who want cards currently in stock (customer_reachout_v)
     Receipts.tsx          # Generic receipt-photo gallery for any owning entity (polymorphic receipts table)
     ReviewQueueNavigationContext.tsx # One-shot {game, source} navigation target for the match review queue
-    SalesView.tsx         # All-sales history over sales_ledger_v with expandable groups and receipts
+    SalesView.tsx         # All-sales history over sales_ledger_v with expandable groups and receipts; COGS and margin beside cost + travel and margin after travel
+    sale-trip-overhead.ts # Each sale's trip travel share (sales_ledger_trip_overhead_v, backend 000710) and the fully loaded cost and margin built from it
     SealedBrowser.tsx     # Sealed tab browser (condition/edition/region dropdowns; no PSA/tier)
     SealedCurationView.tsx # Sealed adapter entry point for the shared image-curation workspace
     curation-workspace.tsx # Shared queue reads, filtering, keyboard commands and mutation state
@@ -1021,6 +1022,7 @@ The authoritative schema is `docs/schema.md` in the backend repository; this tab
 | `trip_deal_watchlist_v` (view) | trip-scoped watchlist with each observed card's arbitrage figures |
 | `card_browser_source_options_v` (view) | source and side combinations that currently have summary evidence |
 | `sales_ledger_v` (view) | resolved sale rows (identity, name, proceeds, expenses, profit) behind all sales history; `variant_label` is the composed Pokemon variant label; a `kind = 'bulk'` row has NULL card, product, image and group and zero COGS |
+| `sales_ledger_trip_overhead_v` (view) | each non-reversal ledger sale's share of its trip's travel, keyed `(game, sale_id)`; no row means none (backend 000710) |
 | `mercari_published_deals_v` (view) | the Verified Mercari feed: cloud publication of photo-checked deal rows (backend 000596), operator-only |
 | `twitter_buyback_sources()` / `twitter_buyback_buylist(p_source)` (RPCs) | the Buybacks tab's administrator-only read model (backend 000628): per source its accounts, latest tweet and freshness, latest sheet, live bids, poller and auto-accept state; per source its latest buylist rows with card, grade, price, verification, quote time, posts and sheet crop boxes |
 | `mercari_leads_v` (view) | the Leads Mercari feed: title-first leads with source kind (fresh lead scan or cold crawl), lane, value (Near Mint or a ladder step below it, backend 000681), basis, sample, multiple, age, edition and finish, match tier, photo-check state, scope and queue band, and latest lead action (backend 000616, 000617, 000623), operator-only |

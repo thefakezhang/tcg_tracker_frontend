@@ -10,6 +10,7 @@ import { useSupabaseQuery, QueryError } from "./use-query";
 import ReceiptsDialog from "./Receipts";
 import { useSaleEditDialogs, type EditableSale } from "./SaleEditDialogs";
 import { bulkSaleLabel, type BulkSaleDetails } from "./trip/bulk-sale-model";
+import { fetchSaleTripOverhead, loadedFigures, sumTravel, travelOf, type LoadedFigures } from "./sale-trip-overhead";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,8 @@ import {
 // shared SaleEditDialogs (edit_sale / edit_sealed_sale), single or whole lot.
 // A revenue-only bulk sale (kind "bulk", backend 000708) has no card and no
 // pencil: it is reversed from the trip Sales tab, never edited.
+// Beside COGS and margin it shows the same two with the sale's share of its
+// trip's travel loaded on (sale-trip-overhead.ts, backend 000710).
 const PAGE = 300; // sales per fetch; "Load more" raises it
 
 interface Sale extends EditableSale {
@@ -36,6 +39,7 @@ interface Sale extends EditableSale {
   margin_usd: number;
   sale_group: number | null;
   bulk: BulkSaleDetails | null; // count and platform of a bulk row
+  travel_usd: number | null; // trip travel share; null when it could not be read
 }
 
 type LedgerRow = {
@@ -64,8 +68,9 @@ async function fetchGlobalSales(limit: number): Promise<{ sales: Sale[]; truncat
     );
     for (const detail of details) bulkDetails.set(Number(detail.sale_id), detail);
   }
-  const sales: Sale[] = rows
-    .filter((r) => !r.is_reverted) // reverted sales drop out (the revert undid them)
+  const liveRows = rows.filter((r) => !r.is_reverted); // reverted sales drop out (the revert undid them)
+  const overhead = await fetchSaleTripOverhead(supabase, liveRows);
+  const sales: Sale[] = liveRows
     .map((r) => ({
       key: `${r.game}-${r.sale_id}`,
       kind: r.kind, game: r.game, sale_id: r.sale_id,
@@ -77,6 +82,7 @@ async function fetchGlobalSales(limit: number): Promise<{ sales: Sale[]; truncat
       orig_currency: r.orig_currency, proceeds_orig: r.proceeds_orig, fx_rate_used: r.fx_rate_used,
       sale_group: r.sale_group, lot_status: r.lot_status,
       bulk: r.kind === "bulk" ? bulkDetails.get(r.sale_id) ?? { sale_id: r.sale_id, card_count: null, platform_label: null } : null,
+      travel_usd: travelOf(overhead, r.game, r.sale_id),
     } satisfies Sale));
   return { sales, truncated: rows.length >= limit };
 }
@@ -102,7 +108,10 @@ export default function SalesView() {
   const saleEdit = useSaleEditDialogs(async () => { await retry(); });
 
   // Collapse lot sales (shared sale_group) into one event row.
-  type Event = { gid: string; items: Sale[]; game: string; sale_group: number | null; leg: "import" | "export"; sold_at: string; qty: number; gross: number; cogs: number; margin: number };
+  type Event = {
+    gid: string; items: Sale[]; game: string; sale_group: number | null; leg: "import" | "export"; sold_at: string;
+    qty: number; gross: number; cogs: number; margin: number; travel: number | null;
+  };
   const events = useMemo<Event[]>(() => {
     const q = search.trim().toLowerCase();
     const filtered = sales.filter((s) =>
@@ -119,13 +128,32 @@ export default function SalesView() {
       gross: items.reduce((a, i) => a + Number(i.gross_usd), 0),
       cogs: items.reduce((a, i) => a + Number(i.cogs_usd), 0),
       margin: items.reduce((a, i) => a + Number(i.margin_usd), 0),
+      travel: sumTravel(items.map((i) => i.travel_usd)),
     }));
   }, [sales, leg, search]);
 
-  const total = useMemo(() => ({
-    gross: events.reduce((a, e) => a + e.gross, 0),
-    margin: events.reduce((a, e) => a + e.margin, 0),
-  }), [events]);
+  const total = useMemo(() => {
+    const gross = events.reduce((a, e) => a + e.gross, 0);
+    const margin = events.reduce((a, e) => a + e.margin, 0);
+    const cogs = events.reduce((a, e) => a + e.cogs, 0);
+    return { gross, margin, loaded: loadedFigures({ gross, cogs, margin }, sumTravel(events.map((e) => e.travel))) };
+  }, [events]);
+
+  // Fully loaded cost and margin, or a dash with a reason when the travel
+  // share could not be read (never a silent zero).
+  const UNKNOWN = "\u2014";
+  const loadedCostCell = (l: LoadedFigures | null) => (
+    <TableCell title={l ? t("trips.loadedCostHint") : t("trips.saleTravelUnknown")}>{l ? formatUsdWhole(l.cost) : UNKNOWN}</TableCell>
+  );
+  const loadedMarginCell = (l: LoadedFigures | null) => (
+    <TableCell className={`whitespace-nowrap ${l && l.margin < 0 ? "text-destructive" : ""}`}
+      title={l ? t("trips.saleLoadedMarginHint") : t("trips.saleTravelUnknown")}>
+      {l ? `${formatUsdWhole(l.margin)} · ${l.marginPct}%` : UNKNOWN}
+    </TableCell>
+  );
+  const eventLoaded = (e: Event) => loadedFigures({ gross: e.gross, cogs: e.cogs, margin: e.margin }, e.travel);
+  const saleLoaded = (s: Sale) => loadedFigures(
+    { gross: Number(s.gross_usd), cogs: Number(s.cogs_usd), margin: Number(s.margin_usd) }, s.travel_usd);
 
   return (
     <div className="space-y-4 p-4">
@@ -155,7 +183,9 @@ export default function SalesView() {
             <TableHead className="w-12">{t("trips.qty")}</TableHead>
             <TableHead className="w-24">{t("trips.saleGross")}</TableHead>
             <TableHead className="w-24">{t("trips.saleCogs")}</TableHead>
+            <TableHead className="w-24" title={t("trips.loadedCostHint")}>{t("trips.saleLoadedCost")}</TableHead>
             <TableHead className="w-24">{t("trips.saleMargin")}</TableHead>
+            <TableHead className="w-32" title={t("trips.saleLoadedMarginHint")}>{t("trips.saleLoadedMargin")}</TableHead>
             <TableHead className="w-10" />
           </TableRow>
         </TableHeader>
@@ -181,7 +211,9 @@ export default function SalesView() {
               <TableCell>{e.qty}</TableCell>
               <TableCell>{formatUsdWhole(e.gross)}</TableCell>
               <TableCell>{formatUsdWhole(e.cogs)}</TableCell>
+              {loadedCostCell(eventLoaded(e))}
               <TableCell className={e.margin < 0 ? "text-destructive" : ""}>{formatUsdWhole(e.margin)}</TableCell>
+              {loadedMarginCell(eventLoaded(e))}
               <TableCell className="text-right">
                 <span className="inline-flex items-center gap-0.5">
                   {e.items[0].kind !== "bulk" && (
@@ -205,7 +237,9 @@ export default function SalesView() {
                 <TableCell>{s.quantity}</TableCell>
                 <TableCell>{formatUsdWhole(Number(s.gross_usd))}</TableCell>
                 <TableCell>{formatUsdWhole(Number(s.cogs_usd))}</TableCell>
+                {loadedCostCell(saleLoaded(s))}
                 <TableCell className={Number(s.margin_usd) < 0 ? "text-destructive" : ""}>{formatUsdWhole(Number(s.margin_usd))}</TableCell>
+                {loadedMarginCell(saleLoaded(s))}
                 <TableCell />
               </TableRow>
             ))}
@@ -213,7 +247,7 @@ export default function SalesView() {
             );
           })}
           {events.length === 0 && !error && (
-            <TableRow><TableCell colSpan={8} className="text-muted-foreground">{isLoading ? t("common.loading") : t("trips.empty")}</TableCell></TableRow>
+            <TableRow><TableCell colSpan={10} className="text-muted-foreground">{isLoading ? t("common.loading") : t("trips.empty")}</TableCell></TableRow>
           )}
         </TableBody>
       </Table>
@@ -221,7 +255,9 @@ export default function SalesView() {
       <div className="flex items-center justify-between gap-2">
         {events.length > 0 && (
           <p className="text-sm font-medium">
-            {t("sales.totalSummary", { gross: formatUsdWhole(total.gross), margin: formatUsdWhole(total.margin) })}
+            {total.loaded
+              ? t("sales.totalSummaryLoaded", { gross: formatUsdWhole(total.gross), margin: formatUsdWhole(total.margin), loaded: formatUsdWhole(total.loaded.margin) })
+              : t("sales.totalSummary", { gross: formatUsdWhole(total.gross), margin: formatUsdWhole(total.margin) })}
           </p>
         )}
         {data?.truncated && (

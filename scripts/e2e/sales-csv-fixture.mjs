@@ -77,7 +77,7 @@ try {
         pokemon_card_definitions: [{ card_id: 1, english_name: "Charizard", image_url: null }],
         mtg_card_definitions_v: [{ card_id: 1, image_url: null }],
         exchange_rates: [{ from_currency: "JPY", to_currency: "USD", rate: 0.0067 }],
-        customers: [], sales_ledger_v: [],
+        customers: [], sales_ledger_v: [], sales_ledger_trip_overhead_v: [],
       }[table];
       if (request.method() !== "GET" || !rows) {
         unexpected.push(`${request.method()} ${url.pathname}`);
