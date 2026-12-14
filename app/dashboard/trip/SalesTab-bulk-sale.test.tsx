@@ -30,6 +30,7 @@ vi.mock("@/lib/supabase/client", () => ({
         if (table === "sales_ledger_v") return transport.ledger;
         if (table === "bulk_sales") return transport.bulk;
         if (table === "sale_lots") return [];
+        if (table === "sales_ledger_trip_overhead_v") return [];
         throw new Error(`Unexpected read: ${table}`);
       };
       const query = {

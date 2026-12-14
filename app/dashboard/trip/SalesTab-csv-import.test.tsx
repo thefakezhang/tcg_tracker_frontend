@@ -28,7 +28,7 @@ vi.mock("@/lib/supabase/client", () => ({
         }
         if (table === "exchange_rates") return [{ from_currency: "JPY", to_currency: "USD", rate: 0.0067 }];
         if (table === "conditions") return [{ condition_id: 1, code: "NM", tier: 1 }, { condition_id: 2, code: "LP", tier: 2 }];
-        if (table === "sales_ledger_v" || table === "customers") return [];
+        if (table === "sales_ledger_v" || table === "customers" || table === "sales_ledger_trip_overhead_v") return [];
         throw new Error(`Unexpected read: ${table}`);
       };
       const query = {

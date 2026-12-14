@@ -39,6 +39,7 @@ import { useSaleEditDialogs } from "../SaleEditDialogs";
 import TcgplayerImportDialog, { type TcgImportEntry } from "./TcgplayerImportDialog";
 import BulkSaleDialog from "./BulkSaleDialog";
 import { bulkSaleLabel, type BulkSaleDetails } from "./bulk-sale-model";
+import { fetchAllSaleTripOverhead, loadedFigures, sumTravel, travelOf, type LoadedFigures } from "../sale-trip-overhead";
 import { type MatchableHolding } from "./tcgplayer-collection-match";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
@@ -65,6 +66,10 @@ import {
 // shows them folded into one entry per card (sale-holdings.ts).
 type Holding = HoldingRow;
 
+// Sales-history sort keys. "loaded" is COGS plus the travel share and
+// "loadedMargin" the margin after it (sale-trip-overhead.ts).
+type HCol = "name" | "date" | "qty" | "gross" | "cogs" | "loaded" | "margin" | "marginPct" | "loadedMargin";
+
 interface SaleRow {
   key: string;
   // "bulk" is a revenue-only bulk sale (backend 000708): no card, no stock
@@ -85,6 +90,10 @@ interface SaleRow {
   cogs_usd: number;
   margin_usd: number;
   marginPct: number; // margin / gross * 100
+  // The sale's share of its trip's travel (backend 000710): 0 when it drew
+  // nothing from a trip's JP lots, null when the read failed (shown as "-").
+  travel_usd: number | null;
+  loaded: LoadedFigures | null; // COGS + travel, margin - travel
   imageUrl: string | null;
   sale_group: number | null; // shared id for cards sold together as a lot
   reverted: boolean;         // an undo (negative) row already references this sale
@@ -208,7 +217,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
   }, []);
   const [sortCol, setSortCol] = useState<"name" | "leg" | "qty" | "avg" | null>(null);
   const [hSearch, setHSearch] = useState("");
-  const [hSortCol, setHSortCol] = useState<"name" | "date" | "qty" | "gross" | "cogs" | "margin" | "marginPct" | null>("date");
+  const [hSortCol, setHSortCol] = useState<HCol | null>("date");
   const [sortAsc, setSortAsc] = useState(true);
   const [hSortAsc, setHSortAsc] = useState(false);
   const [groupBy, setGroupBy] = useState<"sale" | "card">("sale");
@@ -283,6 +292,9 @@ export default function SalesTab({ tripId }: { tripId: number }) {
       );
     } catch { setSales([]); return; }
     rows.sort((a, b) => (a.sold_at < b.sold_at ? 1 : a.sold_at > b.sold_at ? -1 : 0));
+    // Each sale's travel share, read beside the ledger rather than from it
+    // (backend 000710 says why). A failed read leaves the loaded figures blank.
+    const overheadRead = fetchAllSaleTripOverhead(supabase);
     const grouped = [...new Set(
       rows
         .map((row) => row.sale_group)
@@ -305,9 +317,12 @@ export default function SalesTab({ tripId }: { tripId: number }) {
       );
       for (const detail of details) bulkDetails.set(Number(detail.sale_id), detail);
     }
+    const overhead = await overheadRead;
     const live: SaleRow[] = rows
       .filter((r) => !r.is_reverted)
-      .map((r) => ({
+      .map((r) => {
+        const travel = travelOf(overhead, r.game, r.sale_id);
+        return {
         key: `${r.game}-${r.sale_id}`, kind: r.kind, game: r.game, sale_id: r.sale_id,
         card_id: r.card_id, product_id: r.product_id, condition_id: r.condition_id, psa_grade: r.psa_grade,
         sealed_condition: r.sealed_condition, variant_edition: r.variant_edition,
@@ -321,7 +336,10 @@ export default function SalesTab({ tripId }: { tripId: number }) {
         sourceFactLot: r.sale_group != null && sourceFactGroups.has(Number(r.sale_group)),
         lot_status: r.lot_status,
         bulk: r.kind === "bulk" ? bulkDetails.get(r.sale_id) ?? { sale_id: r.sale_id, card_count: null, platform_label: null } : null,
-      }));
+        travel_usd: travel,
+        loaded: loadedFigures({ gross: Number(r.gross_usd), cogs: Number(r.cogs_usd), margin: Number(r.margin_usd) }, travel),
+      };
+      });
     live.sort((a, b) => (a.sold_at < b.sold_at ? 1 : -1));
     setSales(live);
   }, []);
@@ -623,14 +641,13 @@ export default function SalesTab({ tripId }: { tripId: number }) {
     return [...cards].sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
   }, [cards, sortCol, sortAsc, language]);
 
-  type HCol = "name" | "date" | "qty" | "gross" | "cogs" | "margin" | "marginPct";
   function setHSort(col: HCol) {
     if (hSortCol === col) setHSortAsc((a) => !a);
     else { setHSortCol(col); setHSortAsc(true); }
   }
-  const hHead = (col: HCol, lbl: string, className?: string) => (
+  const hHead = (col: HCol, lbl: string, className?: string, hint?: string) => (
     <TableHead className={className}>
-      <button className="flex items-center gap-1 hover:text-foreground" onClick={() => setHSort(col)}>
+      <button className="flex items-center gap-1 hover:text-foreground" onClick={() => setHSort(col)} title={hint}>
         {lbl}
         {hSortCol === col
           ? (hSortAsc ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />)
@@ -638,6 +655,14 @@ export default function SalesTab({ tripId }: { tripId: number }) {
       </button>
     </TableHead>
   );
+  // Fully loaded figures, or a dash with a reason when the travel share could
+  // not be read (never a silent zero).
+  const UNKNOWN = "\u2014";
+  const loadedCostText = (l: LoadedFigures | null, fmt: (n: number) => string = formatUsd) => (l ? fmt(l.cost) : UNKNOWN);
+  const loadedMarginText = (l: LoadedFigures | null, fmt: (n: number) => string = formatUsd) =>
+    (l ? `${fmt(l.margin)} · ${l.marginPct}%` : UNKNOWN);
+  const loadedTitle = (l: LoadedFigures | null, label: string) => (l ? label : t("trips.saleTravelUnknown"));
+  const negative = (l: LoadedFigures | null) => (l != null && l.margin < 0 ? "text-destructive" : "");
   // A bulk row has no card to name; it reads "Bulk · 251 cards · <platform>".
   const namedSales = useMemo(() => sales.map((s) => (s.kind === "bulk"
     ? { ...s, name: bulkSaleLabel(s.bulk ?? undefined, { bulk: t("sales.bulkName"), cards: (n) => t("sales.bulkCards", { n }) }) }
@@ -655,7 +680,10 @@ export default function SalesTab({ tripId }: { tripId: number }) {
       : hSortCol === "qty" ? s.quantity
       : hSortCol === "gross" ? Number(s.gross_usd)
       : hSortCol === "cogs" ? Number(s.cogs_usd)
+      // An unknown loaded figure sorts as the lowest value.
+      : hSortCol === "loaded" ? s.loaded?.cost ?? -Infinity
       : hSortCol === "margin" ? Number(s.margin_usd)
+      : hSortCol === "loadedMargin" ? s.loaded?.margin ?? -Infinity
       : Number(s.marginPct);
     return [...base].sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
   }, [namedSales, hSortCol, hSortAsc, hSearch]);
@@ -665,6 +693,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
   type SaleEvent = {
     gid: string; items: SaleRow[]; game: string; sale_group: number | null; sold_at: string;
     qty: number; gross: number; cogs: number; margin: number; marginPct: number;
+    loaded: LoadedFigures | null; // the summed travel, or null if any sale's is unknown
     reverted: boolean; isLot: boolean; customer_id: number | null;
     sourceFactLot: boolean;
     bulk: boolean; // a revenue-only bulk sale: no edit, no receipts, buyer fixed
@@ -684,11 +713,13 @@ export default function SalesTab({ tripId }: { tripId: number }) {
     return [...map.entries()].map(([gid, items]) => {
       const gross = items.reduce((a, i) => a + Number(i.gross_usd), 0);
       const margin = items.reduce((a, i) => a + Number(i.margin_usd), 0);
+      const cogs = items.reduce((a, i) => a + Number(i.cogs_usd), 0);
       return {
         gid, items, game: items[0].game, sale_group: items[0].sale_group, sold_at: items[0].sold_at,
         qty: items.reduce((a, i) => a + i.quantity, 0),
-        gross, cogs: items.reduce((a, i) => a + Number(i.cogs_usd), 0), margin,
+        gross, cogs, margin,
         marginPct: gross ? Math.round((margin / gross) * 1000) / 10 : 0,
+        loaded: loadedFigures({ gross, cogs, margin }, sumTravel(items.map((i) => i.travel_usd))),
         reverted: items.every((i) => i.reverted),
         isLot: items.length > 1,
         customer_id: items[0].customer_id,
@@ -1068,8 +1099,10 @@ export default function SalesTab({ tripId }: { tripId: number }) {
               <option value="qty">{t("trips.qty")}</option>
               <option value="gross">{t("trips.saleGross")}</option>
               <option value="cogs">{t("trips.saleCogs")}</option>
+              <option value="loaded">{t("trips.saleLoadedCost")}</option>
               <option value="margin">{t("trips.saleMargin")}</option>
               <option value="marginPct">{t("trips.saleMarginPct")}</option>
+              <option value="loadedMargin">{t("trips.saleLoadedMargin")}</option>
             </select>
             <Button variant="outline" size="icon" className="size-11 sm:size-8" onClick={() => setHSortAsc((a) => !a)} aria-label={t("trips.sortBy")}>
               {hSortAsc ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
@@ -1106,6 +1139,13 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                     <span className="text-muted-foreground" title={t("trips.saleCogs")}>{formatUsdWhole(ev.cogs)}</span>
                     <span className={ev.margin < 0 ? "text-destructive" : ""} title={t("trips.saleMargin")}>{formatUsdWhole(ev.margin)} · {ev.marginPct}%</span>
                   </div>
+                  {!ev.bulk && (
+                    <div className="grid grid-cols-3 gap-1 text-[11px] tabular-nums text-muted-foreground">
+                      <span>{t("trips.saleWithTravel")}</span>
+                      <span title={loadedTitle(ev.loaded, t("trips.saleLoadedCost"))}>{loadedCostText(ev.loaded, formatUsdWhole)}</span>
+                      <span className={negative(ev.loaded)} title={loadedTitle(ev.loaded, t("trips.saleLoadedMargin"))}>{loadedMarginText(ev.loaded, formatUsdWhole)}</span>
+                    </div>
+                  )}
                   <div className="mt-1 flex items-center gap-1">
                     {!ev.reverted && !ev.bulk && (
                       <Button variant="ghost" size="sm" className="min-h-11 px-1 text-xs sm:min-h-7" disabled={saving}
@@ -1161,14 +1201,23 @@ export default function SalesTab({ tripId }: { tripId: number }) {
           {saleEvents.map((ev) => (
             <Card key={ev.gid} size="sm">
               <CardContent className="space-y-2 p-3">
-                <div className="flex items-center justify-between gap-2">
+                {/* Phones stack the figures and actions under the name, which
+                    they otherwise squeezed to a sliver. */}
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <div className="min-w-0">
                     <div className="truncate text-sm font-medium">
                       {ev.isLot ? t("trips.lotItems", { n: ev.items.length }) : ev.items[0].name}
                     </div>
                     <div className="text-xs text-muted-foreground">{formatDate(ev.sold_at, language)} · ×{ev.qty}</div>
+                    {!ev.bulk && (
+                      <div className="flex flex-wrap gap-x-2 text-xs tabular-nums text-muted-foreground">
+                        <span>{t("trips.saleCogs")} {formatUsdWhole(ev.cogs)}</span>
+                        <span title={loadedTitle(ev.loaded, t("trips.loadedCostHint"))}>{t("trips.saleLoadedCost")} {loadedCostText(ev.loaded, formatUsdWhole)}</span>
+                        <span className={negative(ev.loaded)} title={loadedTitle(ev.loaded, t("trips.saleLoadedMarginHint"))}>{t("trips.saleLoadedMargin")} {loadedMarginText(ev.loaded, formatUsdWhole)}</span>
+                      </div>
+                    )}
                   </div>
-                  <div className="flex shrink-0 items-center gap-3 text-sm">
+                  <div className="flex shrink-0 flex-wrap items-center gap-3 text-sm">
                     <span className="tabular-nums">{formatUsdWhole(ev.gross)}</span>
                     <span className={`tabular-nums ${ev.margin < 0 ? "text-destructive" : ""}`}>{formatUsdWhole(ev.margin)} · {ev.marginPct}%</span>
                     {ev.reverted ? (
@@ -1216,22 +1265,28 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                 )}
                 {ev.isLot && (
                   <div className="space-y-1 border-t pt-2">
-                    <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wide text-muted-foreground">
+                    {/* Column labels from sm up; a phone stacks each item's name over
+                        its gross and margin, which the card's own totals label. */}
+                    <div className="hidden items-center justify-between gap-2 text-[10px] uppercase tracking-wide text-muted-foreground sm:flex">
                       <span>{t("trips.item")}</span>
                       <span className="flex shrink-0 items-center gap-3">
                         <span className="w-16 text-right">{t("trips.saleGross")}</span>
                         <span className="w-16 text-right">{t("trips.saleCogs")}</span>
                         <span className="w-28 text-right">{t("trips.saleMargin")}</span>
-                        <span className="w-7" />
+                        <span className="hidden w-28 text-right sm:inline-block">{t("trips.saleLoadedMargin")}</span>
+                        {/* The width of a row's two 28px actions and their gap. */}
+                        <span className="w-[3.625rem]" />
                       </span>
                     </div>
                     {ev.items.map((s) => (
-                      <div key={s.key} className="flex items-center justify-between gap-2 text-xs">
+                      <div key={s.key} className="flex flex-col gap-0.5 text-xs sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                         <span className="truncate text-muted-foreground">{s.name} ×{s.quantity}</span>
-                        <span className="flex shrink-0 items-center gap-3 tabular-nums">
+                        <span className="flex shrink-0 items-center gap-3 self-end tabular-nums sm:self-auto">
                           <span className="w-16 whitespace-nowrap text-right">{formatUsd(s.gross_usd)}</span>
-                          <span className="w-16 whitespace-nowrap text-right text-muted-foreground">{formatUsd(s.cogs_usd)}</span>
+                          <span className="hidden w-16 whitespace-nowrap text-right text-muted-foreground sm:inline-block">{formatUsd(s.cogs_usd)}</span>
                           <span className={`w-28 whitespace-nowrap text-right ${s.margin_usd < 0 ? "text-destructive" : ""}`}>{formatUsd(s.margin_usd)} · {s.marginPct}%</span>
+                          <span className={`hidden w-28 whitespace-nowrap text-right sm:inline-block ${negative(s.loaded) || "text-muted-foreground"}`}
+                            title={loadedTitle(s.loaded, t("trips.saleLoadedMarginHint"))}>{loadedMarginText(s.loaded)}</span>
                           {voidButton(s)}
                         </span>
                       </div>
@@ -1266,6 +1321,13 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                   <span className={s.margin_usd < 0 ? "text-destructive" : ""}>{formatUsd(s.margin_usd)} · {s.marginPct}%</span>
                   {voidButton(s)}
                 </div>
+                {s.kind !== "bulk" && (
+                  <div className="flex justify-between gap-1 text-[11px] tabular-nums text-muted-foreground"
+                    title={loadedTitle(s.loaded, t("trips.saleLoadedMarginHint"))}>
+                    <span>{t("trips.saleWithTravel")}</span>
+                    <span className={negative(s.loaded)}>{loadedMarginText(s.loaded)}</span>
+                  </div>
+                )}
               </CardContent>
             </Card>
           ))}
@@ -1280,8 +1342,10 @@ export default function SalesTab({ tripId }: { tripId: number }) {
             {hHead("qty", t("trips.qty"), "w-12")}
             {hHead("gross", t("trips.saleGross"), "w-20")}
             {hHead("cogs", t("trips.saleCogs"), "w-20")}
+            {hHead("loaded", t("trips.saleLoadedCost"), "w-24", t("trips.loadedCostHint"))}
             {hHead("margin", t("trips.saleMargin"), "w-20")}
             {hHead("marginPct", t("trips.saleMarginPct"), "w-20")}
+            {hHead("loadedMargin", t("trips.saleLoadedMargin"), "w-32", t("trips.saleLoadedMarginHint"))}
             <TableHead className="w-12" />
           </TableRow>
         </TableHeader>
@@ -1293,13 +1357,15 @@ export default function SalesTab({ tripId }: { tripId: number }) {
               <TableCell>{s.quantity}</TableCell>
               <TableCell>{formatUsd(s.gross_usd)}</TableCell>
               <TableCell>{formatUsd(s.cogs_usd)}</TableCell>
+              <TableCell title={loadedTitle(s.loaded, t("trips.loadedCostHint"))}>{loadedCostText(s.loaded)}</TableCell>
               <TableCell className={s.margin_usd < 0 ? "text-destructive" : ""}>{formatUsd(s.margin_usd)}</TableCell>
               <TableCell className={s.margin_usd < 0 ? "text-destructive" : ""}>{s.marginPct}%</TableCell>
+              <TableCell className={`whitespace-nowrap ${negative(s.loaded)}`} title={loadedTitle(s.loaded, t("trips.saleLoadedMarginHint"))}>{loadedMarginText(s.loaded)}</TableCell>
               <TableCell>{voidButton(s)}</TableCell>
             </TableRow>
           ))}
           {sortedSales.length === 0 && (
-            <TableRow><TableCell colSpan={8} className="text-muted-foreground">{t("trips.empty")}</TableCell></TableRow>
+            <TableRow><TableCell colSpan={10} className="text-muted-foreground">{t("trips.empty")}</TableCell></TableRow>
           )}
         </TableBody>
       </Table>
