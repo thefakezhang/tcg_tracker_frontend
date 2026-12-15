@@ -67,6 +67,8 @@ import {
 } from "./use-card-data";
 import { belowBandPercent, CompSpreadBar, toCompSpread } from "./CompSpreadBar";
 import { useLanguage } from "./LanguageContext";
+import { TcgplayerSales } from "./TcgplayerSales";
+import { isoDaysBefore, SALES_WINDOW_DAYS, type TcgSaleRow } from "./tcgplayer-sales";
 import type { Game } from "./GameContext";
 import { FreshnessChip } from "./FreshnessChip";
 import { UidChip } from "./UidChip";
@@ -243,12 +245,16 @@ interface CardDetails {
   locationMap: Map<number, LocationInfo>;
   conditionsMap: Map<number, number>;
   availableTiers: number[];
+  // Pokemon only; null when the read failed (or for MTG), so the panel stays
+  // hidden rather than claiming the card never sold.
+  tcgSales: TcgSaleRow[] | null;
 }
 
 const EMPTY_DETAILS: CardDetails = {
   rawListings: [], detailTcgMarketUsd: null, marketEvidenceCardId: null,
   heldRows: [], sourceRows: [], observationRows: [], purchaseRows: [], incomingQty: 0,
   rateMap: new Map(), locationMap: new Map(), conditionsMap: new Map(), availableTiers: [],
+  tcgSales: null,
 };
 
 interface CardDetailModalProps {
@@ -316,7 +322,7 @@ export default function CardDetailModal({
   const {
     rawListings, detailTcgMarketUsd, marketEvidenceCardId, heldRows, sourceRows,
     observationRows, purchaseRows, incomingQty, rateMap, locationMap,
-    conditionsMap, availableTiers,
+    conditionsMap, availableTiers, tcgSales,
   } = currentDetails ?? EMPTY_DETAILS;
   const loading = Boolean(card && open && !currentDetails);
   // Per-line quick sale (record_line_sale): the same lot lines this panel
@@ -407,7 +413,7 @@ export default function CardDetailModal({
 
     async function fetchListings() {
       const supabase = createClient();
-      const [{ data: raw, error: rawError }, rates, locations, conditionsData, held, ownedCounts, srcLots, obs, purch, roi, tcgplayer] =
+      const [{ data: raw, error: rawError }, rates, locations, conditionsData, held, ownedCounts, srcLots, obs, purch, roi, tcgplayer, tcgSalesRes] =
         await Promise.all([
           supabase
             .from(LISTINGS_TABLE_MAP[activeGame])
@@ -474,6 +480,18 @@ export default function CardDetailModal({
                 .eq("card_id", card!.card.card_id)
                 .abortSignal(controller.signal)
                 .maybeSingle()
+            : Promise.resolve({ data: null, error: null }),
+          // Every condition's TCGplayer sales, including the ones under the
+          // 3-in-60-days bar the listing tables need (backend 000714). One
+          // card's 90 days is a few dozen buckets, far under the row cap.
+          activeGame === "pokemon"
+            ? supabase
+                .from("pokemon_tcgplayer_sales_v")
+                .select("condition_code, bucket_date, quantity_sold, transaction_count, low_sale_price, high_sale_price")
+                .eq("card_id", card!.card.card_id)
+                .gte("bucket_date", isoDaysBefore(new Date(), SALES_WINDOW_DAYS))
+                .order("bucket_date", { ascending: false })
+                .abortSignal(controller.signal)
             : Promise.resolve({ data: null, error: null }),
         ]);
 
@@ -568,6 +586,8 @@ export default function CardDetailModal({
           locationMap: resolvedLocations,
           conditionsMap: conditionsData.map,
           availableTiers: conditionsData.tiers,
+          tcgSales: activeGame === "pokemon" && !tcgSalesRes.error
+            ? ((tcgSalesRes.data as TcgSaleRow[] | null) ?? []) : null,
         },
       });
       if (activeGame === "pokemon") {
@@ -876,6 +896,7 @@ export default function CardDetailModal({
                 conditionHeader={t("modal.condition")}
                 t={t}
               />
+              {activeGame === "pokemon" && <TcgplayerSales rows={tcgSales} />}
             </TabsContent>
             {activeGame !== "mtg" && (
               <TabsContent value="psa">
