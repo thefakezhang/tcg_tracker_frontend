@@ -78,35 +78,39 @@ async function renderTab() {
   });
 }
 
-describe("Sales history with travel loaded on", () => {
-  it("shows cost plus travel and the margin after travel beside COGS and margin", async () => {
+describe("Sales history shows the fully loaded cost", () => {
+  it("shows COGS plus travel as the cost and the margin after travel, with no purchase-only figure", async () => {
     await renderTab();
     // By sale: $30 COGS + $15 travel = $45; $20 margin - $15 = $5, 8.3% of $60.
-    expect(await screen.findByText("COGS $30")).toBeTruthy();
-    expect(screen.getByText("Cost + travel $45")).toBeTruthy();
-    expect(screen.getByText("Margin after travel $5 · 8.3%")).toBeTruthy();
+    const cost = await screen.findByText("Fully loaded cost $45");
+    expect(cost.getAttribute("title")).toMatch(/^Landed cost plus an allocated share/);
+    expect(screen.getByText("$5 · 8.3%")).toBeTruthy();
+    // The purchase-only cost and the pre-travel margin are gone.
+    expect(screen.queryByText(/COGS/)).toBeNull();
+    expect(screen.queryByText(/\$30/)).toBeNull();
+    expect(screen.queryByText(/\$20/)).toBeNull();
 
-    // By card, as a table: both new columns, in cents.
+    // By card, as a table: one cost column, sortable, in cents.
     fireEvent.click(screen.getByRole("tab", { name: "By card" }));
-    expect(await screen.findByRole("button", { name: /Cost \+ travel/ })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Fully loaded cost/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /COGS/ })).toBeNull();
     expect(screen.getByText("$45.00")).toBeTruthy();
-    expect(screen.getByText("$5.00 · 8.3%")).toBeTruthy();
+    expect(screen.getByText("$5.00")).toBeTruthy();
+    expect(screen.getByText("8.3%")).toBeTruthy();
   });
 
   it("treats a sale with no travel row as carrying none", async () => {
     transport.overhead = [];
     await renderTab();
-    expect(await screen.findByText("Cost + travel $30")).toBeTruthy();
-    expect(screen.getByText("Margin after travel $20 · 33.3%")).toBeTruthy();
+    expect(await screen.findByText("Fully loaded cost $30")).toBeTruthy();
+    expect(screen.getByText("$20 · 33.3%")).toBeTruthy();
   });
 
-  it("shows a dash with the reason, never a zero, when the travel share cannot be read", async () => {
+  it("falls back to the figures before travel, marked, when the travel share cannot be read", async () => {
     transport.overheadFails = true;
     await renderTab();
-    const cost = await screen.findByText("Cost + travel —");
-    expect(cost.getAttribute("title")).toBe("The trip travel share could not be loaded. Reload to try again.");
-    expect(screen.getByText("Margin after travel —")).toBeTruthy();
-    // The booked figures still show.
-    expect(screen.getByText("COGS $30")).toBeTruthy();
+    const cost = await screen.findByText("Fully loaded cost $30*");
+    expect(cost.getAttribute("title")).toBe("* The trip travel share could not be loaded, so this figure is before travel. Reload to try again.");
+    expect(screen.getByText("$20 · 33.3%*")).toBeTruthy();
   });
 });

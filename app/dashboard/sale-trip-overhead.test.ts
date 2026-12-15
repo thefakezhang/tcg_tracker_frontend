@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  fetchAllSaleTripOverhead, fetchSaleTripOverhead, loadedFigures, saleKey, sumTravel, travelOf,
+  fetchAllSaleTripOverhead, fetchSaleTripOverhead, loadedFigures, saleKey, shownFigures, sumTravel, travelOf,
 } from "./sale-trip-overhead";
 
 type Row = { game: string; sale_id: number; trip_overhead_alloc_usd: string };
@@ -54,6 +54,17 @@ describe("loadedFigures", () => {
 
   it("can go negative, which is the point of showing it", () => {
     expect(loadedFigures({ gross: 20, cogs: 15, margin: 3 }, 5)?.margin).toBe(-2);
+  });
+});
+
+describe("shownFigures", () => {
+  it("is the fully loaded figure when the travel share is known", () => {
+    expect(shownFigures({ gross: 60, cogs: 30, margin: 20 }, 15)).toEqual({ cost: 45, margin: 5, marginPct: 8.3, travelKnown: true });
+  });
+
+  it("falls back to the figures before travel, flagged, when it is not", () => {
+    expect(shownFigures({ gross: 60, cogs: 30, margin: 20 }, null)).toEqual({ cost: 30, margin: 20, marginPct: 33.3, travelKnown: false });
+    expect(shownFigures({ gross: 0, cogs: 0, margin: 0 }, null).marginPct).toBe(0);
   });
 });
 

@@ -223,7 +223,7 @@ app/
     ReachOutView.tsx      # Customers who want cards currently in stock (customer_reachout_v)
     Receipts.tsx          # Generic receipt-photo gallery for any owning entity (polymorphic receipts table)
     ReviewQueueNavigationContext.tsx # One-shot {game, source} navigation target for the match review queue
-    SalesView.tsx         # All-sales history over sales_ledger_v with expandable groups and receipts; COGS and margin beside cost + travel and margin after travel
+    SalesView.tsx         # All-sales history over sales_ledger_v with expandable groups and receipts; cost is the fully loaded cost (COGS + trip travel), margin the margin after it
     sale-trip-overhead.ts # Each sale's trip travel share (sales_ledger_trip_overhead_v, backend 000710) and the fully loaded cost and margin built from it
     SealedBrowser.tsx     # Sealed tab browser (condition/edition/region dropdowns; no PSA/tier)
     SealedCurationView.tsx # Sealed adapter entry point for the shared image-curation workspace

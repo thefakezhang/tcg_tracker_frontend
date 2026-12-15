@@ -10,7 +10,7 @@ import { useSupabaseQuery, QueryError } from "./use-query";
 import ReceiptsDialog from "./Receipts";
 import { useSaleEditDialogs, type EditableSale } from "./SaleEditDialogs";
 import { bulkSaleLabel, type BulkSaleDetails } from "./trip/bulk-sale-model";
-import { fetchSaleTripOverhead, loadedFigures, sumTravel, travelOf, type LoadedFigures } from "./sale-trip-overhead";
+import { fetchSaleTripOverhead, shownFigures, sumTravel, travelOf, type ShownFigures } from "./sale-trip-overhead";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,8 +29,9 @@ import {
 // shared SaleEditDialogs (edit_sale / edit_sealed_sale), single or whole lot.
 // A revenue-only bulk sale (kind "bulk", backend 000708) has no card and no
 // pencil: it is reversed from the trip Sales tab, never edited.
-// Beside COGS and margin it shows the same two with the sale's share of its
-// trip's travel loaded on (sale-trip-overhead.ts, backend 000710).
+// Its cost is the landed cost, COGS plus the sale's share of its trip's
+// travel, and its margin the margin after it (sale-trip-overhead.ts, backend
+// 000710).
 const PAGE = 300; // sales per fetch; "Load more" raises it
 
 interface Sale extends EditableSale {
@@ -136,23 +137,24 @@ export default function SalesView() {
     const gross = events.reduce((a, e) => a + e.gross, 0);
     const margin = events.reduce((a, e) => a + e.margin, 0);
     const cogs = events.reduce((a, e) => a + e.cogs, 0);
-    return { gross, margin, loaded: loadedFigures({ gross, cogs, margin }, sumTravel(events.map((e) => e.travel))) };
+    return { gross, shown: shownFigures({ gross, cogs, margin }, sumTravel(events.map((e) => e.travel))) };
   }, [events]);
 
-  // Fully loaded cost and margin, or a dash with a reason when the travel
-  // share could not be read (never a silent zero).
-  const UNKNOWN = "\u2014";
-  const loadedCostCell = (l: LoadedFigures | null) => (
-    <TableCell title={l ? t("trips.loadedCostHint") : t("trips.saleTravelUnknown")}>{l ? formatUsdWhole(l.cost) : UNKNOWN}</TableCell>
+  // Landed cost (COGS plus the travel share) and the margin after it. A
+  // figure the travel read failed for is the one before travel, with a "*"
+  // and a title saying so, never a blank and never passed off as landed.
+  const mark = (f: ShownFigures) => (f.travelKnown ? "" : "*");
+  const costCell = (f: ShownFigures) => (
+    <TableCell title={f.travelKnown ? t("trips.loadedCostHint") : t("trips.saleTravelUnknown")}>{formatUsdWhole(f.cost)}{mark(f)}</TableCell>
   );
-  const loadedMarginCell = (l: LoadedFigures | null) => (
-    <TableCell className={`whitespace-nowrap ${l && l.margin < 0 ? "text-destructive" : ""}`}
-      title={l ? t("trips.saleLoadedMarginHint") : t("trips.saleTravelUnknown")}>
-      {l ? `${formatUsdWhole(l.margin)} · ${l.marginPct}%` : UNKNOWN}
+  const marginCell = (f: ShownFigures) => (
+    <TableCell className={`whitespace-nowrap ${f.margin < 0 ? "text-destructive" : ""}`}
+      title={f.travelKnown ? t("trips.saleMarginHint") : t("trips.saleTravelUnknown")}>
+      {formatUsdWhole(f.margin)} · {f.marginPct}%{mark(f)}
     </TableCell>
   );
-  const eventLoaded = (e: Event) => loadedFigures({ gross: e.gross, cogs: e.cogs, margin: e.margin }, e.travel);
-  const saleLoaded = (s: Sale) => loadedFigures(
+  const eventShown = (e: Event) => shownFigures({ gross: e.gross, cogs: e.cogs, margin: e.margin }, e.travel);
+  const saleShown = (s: Sale) => shownFigures(
     { gross: Number(s.gross_usd), cogs: Number(s.cogs_usd), margin: Number(s.margin_usd) }, s.travel_usd);
 
   return (
@@ -182,10 +184,8 @@ export default function SalesView() {
             <TableHead className="w-20">{t("trips.leg")}</TableHead>
             <TableHead className="w-12">{t("trips.qty")}</TableHead>
             <TableHead className="w-24">{t("trips.saleGross")}</TableHead>
-            <TableHead className="w-24">{t("trips.saleCogs")}</TableHead>
-            <TableHead className="w-24" title={t("trips.loadedCostHint")}>{t("trips.saleLoadedCost")}</TableHead>
-            <TableHead className="w-24">{t("trips.saleMargin")}</TableHead>
-            <TableHead className="w-32" title={t("trips.saleLoadedMarginHint")}>{t("trips.saleLoadedMargin")}</TableHead>
+            <TableHead className="w-24" title={t("trips.loadedCostHint")}>{t("trips.loadedCost")}</TableHead>
+            <TableHead className="w-32" title={t("trips.saleMarginHint")}>{t("trips.saleMargin")}</TableHead>
             <TableHead className="w-10" />
           </TableRow>
         </TableHeader>
@@ -210,10 +210,8 @@ export default function SalesView() {
               </TableCell>
               <TableCell>{e.qty}</TableCell>
               <TableCell>{formatUsdWhole(e.gross)}</TableCell>
-              <TableCell>{formatUsdWhole(e.cogs)}</TableCell>
-              {loadedCostCell(eventLoaded(e))}
-              <TableCell className={e.margin < 0 ? "text-destructive" : ""}>{formatUsdWhole(e.margin)}</TableCell>
-              {loadedMarginCell(eventLoaded(e))}
+              {costCell(eventShown(e))}
+              {marginCell(eventShown(e))}
               <TableCell className="text-right">
                 <span className="inline-flex items-center gap-0.5">
                   {e.items[0].kind !== "bulk" && (
@@ -236,10 +234,8 @@ export default function SalesView() {
                 <TableCell />
                 <TableCell>{s.quantity}</TableCell>
                 <TableCell>{formatUsdWhole(Number(s.gross_usd))}</TableCell>
-                <TableCell>{formatUsdWhole(Number(s.cogs_usd))}</TableCell>
-                {loadedCostCell(saleLoaded(s))}
-                <TableCell className={Number(s.margin_usd) < 0 ? "text-destructive" : ""}>{formatUsdWhole(Number(s.margin_usd))}</TableCell>
-                {loadedMarginCell(saleLoaded(s))}
+                {costCell(saleShown(s))}
+                {marginCell(saleShown(s))}
                 <TableCell />
               </TableRow>
             ))}
@@ -247,7 +243,7 @@ export default function SalesView() {
             );
           })}
           {events.length === 0 && !error && (
-            <TableRow><TableCell colSpan={10} className="text-muted-foreground">{isLoading ? t("common.loading") : t("trips.empty")}</TableCell></TableRow>
+            <TableRow><TableCell colSpan={8} className="text-muted-foreground">{isLoading ? t("common.loading") : t("trips.empty")}</TableCell></TableRow>
           )}
         </TableBody>
       </Table>
@@ -255,9 +251,9 @@ export default function SalesView() {
       <div className="flex items-center justify-between gap-2">
         {events.length > 0 && (
           <p className="text-sm font-medium">
-            {total.loaded
-              ? t("sales.totalSummaryLoaded", { gross: formatUsdWhole(total.gross), margin: formatUsdWhole(total.margin), loaded: formatUsdWhole(total.loaded.margin) })
-              : t("sales.totalSummary", { gross: formatUsdWhole(total.gross), margin: formatUsdWhole(total.margin) })}
+            {t(total.shown.travelKnown ? "sales.totalSummary" : "sales.totalSummaryBeforeTravel", {
+              gross: formatUsdWhole(total.gross), cost: formatUsdWhole(total.shown.cost), margin: formatUsdWhole(total.shown.margin),
+            })}
           </p>
         )}
         {data?.truncated && (
