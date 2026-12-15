@@ -34,7 +34,7 @@ vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({
     const query = {
       select: (columns: string) => { read.columns = columns; return query; },
       eq: (column: string, value: unknown) => { if (column === "card_id") read.cardId = String(value); return query; },
-      gt: () => query, order: () => query, maybeSingle: () => query,
+      gt: () => query, gte: () => query, order: () => query, maybeSingle: () => query,
       // Deliberately ignore abort: fencing must work even if a transport finishes late.
       abortSignal: (signal: AbortSignal) => { read.signal = signal; return query; },
       then: (fulfilled: (result: { data: unknown; error: null }) => unknown, rejected?: (error: unknown) => unknown) => {
@@ -63,6 +63,7 @@ vi.mock("./PokemonCuratorFlags", () => ({ PokemonCuratorFlagSwitches: () => null
 vi.mock("./PokemonJapanExclusivityEditor", () => ({ PokemonJapanExclusivityEditor: () => null, pokemonJapanExclusivityValues: () => ({}) }));
 
 import CardDetailModal from "./CardDetailModal";
+import { isoDaysBefore } from "./tcgplayer-sales";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -79,7 +80,7 @@ const a = card(11), b = card(22);
 function modal(row = a, open = true) { return <CardDetailModal card={row} open={open} onClose={vi.fn()} />; }
 function pending(id: number) { return mock.reads.filter((read) => read.cardId === String(id) && !read.done); }
 async function ready(id: number) {
-  await waitFor(() => expect(pending(id)).toHaveLength(mock.game === "pokemon" ? 8 : 6));
+  await waitFor(() => expect(pending(id)).toHaveLength(mock.game === "pokemon" ? 9 : 6));
 }
 async function finish(id: number, locationId = 1, heldQty = id) {
   await act(async () => {
@@ -92,6 +93,7 @@ async function finish(id: number, locationId = 1, heldQty = id) {
       if (read.table.endsWith("lot_lines")) data = [{ line_id: id * 100, quantity: 2, qty_remaining: 2, consigned_qty: 0, allocated_cost_usd: 20, direct_purchase_cost_usd: 10, acquisition_lots: { shop_label: `Owned source ${id}`, acquired_at: "2026-11-01", leg: mock.sourceLeg, trips: null } }];
       if (read.table === "trip_observations_v") data = [{ sighting_id: id, psa_grade: 0, store_name: `Observed source ${id}`, observed_price: id, currency: "USD", price_usd: id, observed_at: "2026-11-01", trip_name: null }];
       if (read.table === "pokemon_tcgplayer_market") data = { market_usd: 30 };
+      if (read.table === "pokemon_tcgplayer_sales_v") data = [{ condition_code: "NM", bucket_date: isoDaysBefore(new Date(), 5), quantity_sold: 1, transaction_count: 1, low_sale_price: id + 0.5, high_sale_price: id + 0.5 }];
       read.resolve({ data, error: null });
     }
   });
@@ -102,6 +104,7 @@ function expectPending() {
   expect(screen.queryAllByText(/^Owned source /)).toHaveLength(0);
   expect(screen.queryAllByText(/^Observed source /)).toHaveLength(0);
   expect(screen.queryByText("inventory.sellLine")).toBeNull();
+  expect(screen.queryByText("tcgSales.title")).toBeNull();
 }
 function expectCard(id: number) {
   expect(screen.getByRole("dialog")).toBeTruthy();
@@ -109,6 +112,13 @@ function expectCard(id: number) {
   expect(screen.getByRole("tablist")).toBeTruthy();
   expect(screen.getAllByText(new RegExp(`^Owned source ${id}`)).length).toBeGreaterThan(0);
   expect(screen.getByRole("link", { name: "Current shop" }).getAttribute("href")).toBe(`https://example.test/card/${id}`);
+  // The TCGplayer sales panel shows this card's sales, never the previous one's.
+  if (mock.game === "pokemon") {
+    expect(screen.getByText("tcgSales.title")).toBeTruthy();
+    expect(screen.getAllByText(`$${id}.50`).length).toBeGreaterThan(0);
+  } else {
+    expect(screen.queryByText("tcgSales.title")).toBeNull();
+  }
 }
 
 beforeEach(() => {

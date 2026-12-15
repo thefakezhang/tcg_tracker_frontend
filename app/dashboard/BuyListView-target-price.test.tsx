@@ -43,7 +43,7 @@ vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({
     let start = 0, end = Infinity, single = false;
     let patch: Row | undefined;
     const query = {
-      select: () => query, order: () => query, abortSignal: () => query, gt: () => query,
+      select: () => query, order: () => query, abortSignal: () => query, gt: () => query, gte: () => query,
       eq: (col: string, value: unknown) => { filters.push([col, value]); return query; },
       in: (col: string, values: unknown[]) => { ids = { col, values }; return query; },
       range: (from: number, to: number) => { start = from; end = to; return query; },

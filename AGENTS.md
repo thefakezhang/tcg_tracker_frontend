@@ -168,6 +168,7 @@ app/
     BuyListView.tsx       # Buy list card view (merges pokemon + mtg + sealed entries, list/grid with compact toggle)
     CardBrowser.tsx       # Search filters + data table + modal trigger
     CardDetailModal.tsx   # Card detail dialog with buy/sell listing tables + add to buy list
+    TcgplayerSales.tsx    # Card detail: a Pokemon card's TCGplayer sales in every condition, thin ones marked (tcgplayer-sales.ts is the pure summary)
     CardIndexCreateModal.tsx # Card Index new-card dialog (staged platform links, deferred image upload)
     CardIndexEditModal.tsx # Card Index edit dialog (identity fields, platform links, merge)
     CardIndexView.tsx     # Card Index catalog surface with Pokemon / MTG / sealed tabs
@@ -596,6 +597,7 @@ For Surugaya's sell side that is the store holding the cheapest offer in that co
 A median inside its band (130point, Mana Pool) draws exactly as before; Surugaya's cheapest offer sits at or below the spread of every store's offer, so an outlier low lands visibly left of the band instead of pinned to its edge.
 `belowBandPercent` adds an amber "N% below the typical range" line when the price is at least 20% under P25 (`BELOW_BAND_OUTLIER`).
 The spread on an ask is display only: `aggregate-prices` reads a spread only to gate a `sold` exit.
+- Under the Raw tab's listing tables, `TcgplayerSales.tsx` lists a Pokemon card's TCGplayer sales from the last 90 days in every condition, from backend `pokemon_tcgplayer_sales_v` (000714). It marks as thin any condition under the 3-sales-in-60-days bar that a TCGplayer sold price needs, so a card selling a copy a month still shows what it sold for. It is for reading only; see [docs/tcgplayer_sales_panel.md](docs/tcgplayer_sales_panel.md).
 - "Add to Buy List" button (popover) lets users save cards to any buy list.
 - The manual **Cute** curator flag remains editable as a `Switch` control (`is_cute`, RPC `set_pokemon_cute`, 000293 - the "cute" market segment the operator buys and sells by).
 `use-card-data.ts` selects the evidence-backed `artwork` and `stamps` dimensions with their short reason and primary evidence URL, applies the `all`, `artwork`, `stamps`, `either`, or `both` query mode server-side, and filters Cute independently.
@@ -983,6 +985,7 @@ The authoritative schema is `docs/schema.md` in the backend repository; this tab
 | `conditions` | condition_id, tier |
 | `locations` | location_id, name |
 | `pokemon_external_identifiers` / `mtg_external_identifiers` | card_id, platform_name (`tcgplayer`, `tcgplayer_SKU`, `snkrdunk`, `collectr`, ...), external_reference_id |
+| `pokemon_tcgplayer_sales_v` (view) | a Pokemon card's TCGplayer sale buckets in every condition (card_id, condition_code, bucket_date, quantity_sold, transaction_count, low/high_sale_price); read-only reference for the card view |
 | `tcgplayer_metrics` | external_reference_id (a tcgplayer SKU), language, printing, last_updated, listing_count, total_quantity, min/median_listing_price, low_shipping, min/median_effective_price (`_effective_` adds shipping), sales_count_60d, volatility_label/zscore |
 | `pokemon_price_summaries` / `mtg_price_summaries` | card_id, tier (-1 for PSA), psa_grade, best_buy_*, best_sell_*, roi, updated_at |
 | `pokemon_grade_signals` | card_id, psa_grade, model_version, computed_at, band percentiles, pop, pop_velocity, demand and exit evidence |
