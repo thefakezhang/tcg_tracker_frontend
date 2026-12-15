@@ -97,6 +97,31 @@ export function loadedFigures(
   };
 }
 
+/**
+ * The cost and margin the sales screens show: the landed cost (COGS plus the
+ * travel share) and the margin after it (operator, 2026-12-14: "show the full
+ * landing cost instead of just the purchase cost"). When the travel share
+ * could not be read the figures fall back to before travel, flagged by
+ * `travelKnown: false`, so a failed read never blanks the cost column and
+ * never passes off a pre-travel figure as landed.
+ */
+export type ShownFigures = LoadedFigures & { travelKnown: boolean };
+
+export function shownFigures(
+  sale: { gross: number; cogs: number; margin: number },
+  travel: number | null,
+): ShownFigures {
+  const loaded = loadedFigures(sale, travel);
+  if (loaded) return { ...loaded, travelKnown: true };
+  const margin = cents(sale.margin);
+  return {
+    cost: cents(sale.cogs),
+    margin,
+    marginPct: sale.gross ? Math.round((margin / sale.gross) * 1000) / 10 : 0,
+    travelKnown: false,
+  };
+}
+
 /** The summed travel of several sales; unknown if any one is unknown. */
 export function sumTravel(travels: ReadonlyArray<number | null>): number | null {
   let total = 0;
