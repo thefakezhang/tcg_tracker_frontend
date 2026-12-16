@@ -1,9 +1,9 @@
-# Mercari leads (Mercari tab, Leads)
+# Mercari leads (the Mercari tab)
 
 ## Purpose
 
-The Mercari tab opens on Leads: Mercari JP listings whose title names a catalog card by its printed number or set code, each shown with the evidence for buying it, the way the Arrivals tab shows shop posts.
-Exhaustive photo recognition on the acquisition host checks a few hundred listings a day against hundreds of thousands staged, so the verified deal publication behind the Verified feed ([Mercari deals](mercari_deals_tab.md)) stays nearly empty.
+The Mercari tab is the Leads feed: Mercari JP listings whose title names a catalog card by its printed number or set code, each shown with the evidence for buying it, the way the Arrivals tab shows shop posts.
+Exhaustive photo recognition on the acquisition host checks a few hundred listings a day against hundreds of thousands staged, so a feed that waits for it stays empty: the verified deal publication the tab once held as a second feed never published a row ([The Verified feed, retired](#the-verified-feed-retired-2026-12-16)).
 Many titles identify the card, so the backend publishes them as leads now and the photo check becomes a confirmation rather than a gate.
 A lead is therefore never a verified deal: the card comes from the seller's title, and the tab says so on every page.
 
@@ -74,26 +74,39 @@ Set by the operator on 2026-11-01, revised on 2026-11-25 (#2905), and enforced b
 - No condition inference: the seller's six-value condition is shown as the seller chose it.
 - No counts per lane or photo state; the publication row carries them and a later change can show them.
 - No re-pricing from the screen's evidence: it only hides a row that cannot be a deal, and never values one (the operator's rule of 2026-11-09).
-- No change to the Verified feed: `MercariDealsView` renders exactly as before, behind the switch.
 
 ## Architecture
 
-### The switch
+### The tab
 
-`MercariTab` is what the `mercari` slug renders.
-It holds a `Leads | Verified` switch: Leads is `MercariLeadsView` and the default, Verified is the unchanged `MercariDealsView`.
-The two are separate publications with separate rules, so each keeps its own view, API route and parser, and the switch only chooses which one renders.
-The header title is "Mercari"; each feed has its own heading.
+`MercariTab` is what the `mercari` slug renders: `MercariLeadsView`, with the feed's freshness line beside its title and the stopped-chain banner above it.
+It holds one feed and no switch.
+The header title is "Mercari"; the feed's own heading is "Mercari leads".
+
+### The Verified feed, retired (2026-12-16)
+
+Until 2026-12-16 the tab held a second feed behind a `Leads | Verified` switch, opened directly by `?view=mercari&feed=verified`.
+Verified was `MercariDealsView` over `/api/mercari-deals`, which read the backend view `mercari_published_deals_v`: the cloud publication of the listings the acquisition host's photo check had identified and its projection had priced.
+The operator retired it from the tab that day.
+
+- Why: the feed never published a row (`jp_mercari_publications` and `jp_mercari_published_deals` were both empty on cloud on 2026-12-16), and the leads, with their photo checks, do the job it was built for.
+- Removed from this repository: the switch, `MercariDealsView`, the routes `/api/mercari-deals` and `/api/mercari-deals/action`, the `feed` leaf URL param, the Verified freshness line, their translations, and the document `mercari_deals_tab.md`.
+- A link saved with `?feed=verified` still opens the tab, on Leads, and `MercariTab` takes the retired param out of the address.
+- What remains is on the backend, and this change touched none of it: the cloud tables `jp_mercari_publications` and `jp_mercari_published_deals`, the view `mercari_published_deals_v`, the action RPC `record_mercari_deal_item_action`, and the laptop's deal publication step (`cmd/util/publish-mercari-deals`).
+  Removing them is a separate later step; the backend's `docs/mercari_published_deals.md` carries the status.
+- `mercari_feed_freshness()` is unchanged too and still answers `deal_published_at`; `parseMercariFeedFreshness` leaves it unread.
 
 ### Freshness and the stopped-chain banner (tcg_tracker #3248)
 
-Beside the switch, each feed says how fresh it is, and the Leads feed warns when the laptop's Mercari chain has stopped delivering.
+The feed says how fresh it is beside its title, and warns in a banner above the title when the laptop's Mercari chain has stopped delivering.
 Twice the chain stopped for days (tcg_tracker #3156, five days; #3195, four days) while this feed looked ordinary and aged out; the operator asked for freshness on the tabs on 2026-12-16.
 
-- `MercariFreshness` loads `/api/mercari-freshness` once for both feeds, again every five minutes and whenever the page comes back into view, and counts the ages on between reads.
+- `useMercariFreshness` (`MercariFreshness.tsx`) loads `/api/mercari-freshness` once as the tab mounts, again every five minutes and whenever the page comes back into view, and counts the ages on between reads.
   A later failed read keeps the last good answer; a first failed read says freshness could not be loaded, and a 401 or 403 shows nothing because the feed below already explains it.
-- The route checks the session and `source_run_is_operator()`, then answers the one row of the backend function `mercari_feed_freshness()` (migration `000715`), validated by `parseMercariFeedFreshness` in `lib/mercari-freshness.ts`, fail closed.
-- The Leads line reads "Newest scan 18 min ago · On-sale re-check 20 min ago", with the exact time in JST on hover.
+  The one read serves both pieces, which `MercariTab` places: `MercariFreshnessLine`, handed to `MercariLeadsView` as its `headerAside`, and `MercariFreshnessAlert`, above the view.
+- The route checks the session and `source_run_is_operator()`, then reads the one row of the backend function `mercari_feed_freshness()` (migration `000715`) and answers the four fields the tab reads, validated by `parseMercariFeedFreshness` in `lib/mercari-freshness.ts`, fail closed.
+- The line reads "Newest scan 18 min ago · On-sale re-check 20 min ago", with the exact time in JST on hover.
+  From the `sm` width up it sits in the title's row, on the title's baseline, ending at the feed's right edge; on a phone it has its own row between the title and the subtitle.
   The newest scan is the newest publication that read a scan run its predecessor had not (`lead_scan_at`), never the publication's own time: the publication runs on its own timer and kept publishing every 30 minutes through both outages.
 - `leadFreshness` applies the two rules of the estate's chain-down check, `scripts/report-mercari-chain.sh` in the backend (#3198), at its default limits (`MERCARI_FRESHNESS_LIMIT_MINUTES`, 120 minutes, change both together):
   - no new scan for 120 minutes, or none in 14 days, or none ever: a red banner, "Mercari scans have stopped", with the time of the newest scan and that the leads below may already be sold;
@@ -103,7 +116,8 @@ Twice the chain stopped for days (tcg_tracker #3156, five days; #3195, four days
 
 Non-goals: saying why the chain stopped or restarting it (the laptop's auto-resume journal and the backend `docs/mercari_rollout_handoff.md` do), changing any lead card's own age, and push notifications (#3198).
 
-`npm run test:e2e:mercari-freshness` renders the real tab at `app/e2e/mercari-freshness` in each state at desktop and phone widths, in English and Japanese, and checks the line sits beside or beneath the switch, the banner spans the row below it, and nothing overflows.
+`npm run test:e2e:mercari-freshness` renders the real tab at `app/e2e/mercari-freshness` in each state (delivering, scans stopped, re-checks stalled, in English and Japanese; a failed freshness read; a saved `?feed=verified` link) at desktop and phone widths.
+It checks that no feed switch is rendered, that the line sits beside the title on its baseline at desktop width and beneath it at phone width, that the banner sits above the title and spans the feed, that the saved link lands on Leads with the param gone, and that nothing overflows.
 
 ### Read route
 
@@ -282,8 +296,9 @@ The "1 of N cards" ambiguity note of the first version is gone: a lead now names
 
 ### URL state
 
-The feed, lane, format and sort are leaf URL params owned by the view, written with `writeUrlParam` and carried by `UrlStateSync` while the view stays selected: `?view=mercari&feed=verified`, `?view=mercari&lane=psa&sort=newest`, `?view=mercari&format=auction`.
-The defaults (Leads, Modern raw, Fixed price, and the format's first sort: Best multiple or Ending soonest) stay out of the URL; a sort the format does not offer reads as its first.
+The lane, format and sort are leaf URL params owned by the view, written with `writeUrlParam` and carried by `UrlStateSync` while the view stays selected: `?view=mercari&lane=psa&sort=newest`, `?view=mercari&format=auction`.
+The defaults (Modern raw, Fixed price, and the format's first sort: Best multiple or Ending soonest) stay out of the URL; a sort the format does not offer reads as its first.
+The retired `?feed=` param is no longer read; `MercariTab` removes it from a saved link's address ([The Verified feed, retired](#the-verified-feed-retired-2026-12-16)).
 Photo state and the two include toggles are not in the URL, because they are momentary filters rather than places to return to.
 
 ### Page notes
@@ -293,7 +308,7 @@ Under the feed it says when the values were computed, from the row's `value_refr
 
 ## Operator journey
 
-Open Mercari from the dashboard navigation; it opens on Leads, Modern raw, Best multiple.
+Open Mercari from the dashboard navigation; it opens on Modern raw, Best multiple.
 Pick a lane; the page reloads with only that lane, and the lane hint under the chips says what it holds and how it is valued.
 Switch to Newest to see the most recently found listings first.
 Switch the format to Auctions to see the lane's auctions ending soonest, each with the most to bid for it.
@@ -301,7 +316,6 @@ Narrow to one photo-check result, or show listings no longer on sale, dismissed 
 Press "+N more" on a card to see the other copies of that card, and again to hide them.
 Open a lead's title to go to the listing; dismiss it with a reason, or request a photo check.
 Load more leads appends the next page; Refresh reloads the lane from the top.
-Switch to Verified for the photo-checked deal publication.
 
 ## Known limits
 

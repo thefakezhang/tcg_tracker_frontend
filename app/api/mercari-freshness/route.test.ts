@@ -53,13 +53,29 @@ describe("protected Mercari freshness route", () => {
     expect(mocks.rpc).toHaveBeenCalledTimes(1);
   });
 
-  it("answers the function's one row, uncached", async () => {
+  // The function still answers deal_published_at for the Verified feed the
+  // tab retired on 2026-12-16; the route passes on only what the tab reads.
+  it("answers the Leads fields of the function's one row, uncached", async () => {
     serve({ data: [ROW], error: null });
     const response = await GET();
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
-    expect(await response.json()).toEqual(ROW);
+    expect(await response.json()).toEqual({
+      lead_published_at: ROW.lead_published_at,
+      lead_scan_at: ROW.lead_scan_at,
+      status_recheck_queued_rows: ROW.status_recheck_queued_rows,
+      status_confirmed_at: ROW.status_confirmed_at,
+    });
     expect(mocks.rpc).toHaveBeenCalledWith("mercari_feed_freshness");
+  });
+
+  it("answers the same whatever the retired Verified field holds", async () => {
+    for (const deal_published_at of ["2026-12-15T10:00:00+00:00", "not a time", undefined]) {
+      serve({ data: [{ ...ROW, deal_published_at }], error: null });
+      const response = await GET();
+      expect(response.status).toBe(200);
+      expect(await response.json()).not.toHaveProperty("deal_published_at");
+    }
   });
 
   it("answers 500 without detail when the read fails or the row is malformed", async () => {

@@ -1,8 +1,9 @@
-// Browser evidence for the Mercari tab's freshness line and stopped-chain
-// banner (tcg_tracker #3248). Renders the real tab at app/e2e/mercari-freshness
-// with a fixed freshness answer per state, checks the line, the banner and the
-// layout at desktop and phone widths in English and Japanese, and saves
-// screenshots.
+// Browser evidence for the top of the Mercari tab: the Leads feed's title with
+// its freshness line, and the stopped-chain banner above them (tcg_tracker
+// #3248). The tab has been the Leads feed alone since 2026-12-16, with no feed
+// switch. Renders the real tab at app/e2e/mercari-freshness with a fixed
+// freshness answer per state, checks the line, the banner and the layout at
+// desktop and phone widths in English and Japanese, and saves screenshots.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
@@ -23,31 +24,44 @@ function assert(condition, message) {
 
 const CASES = [
   {
-    state: "delivering", feed: "leads", language: "en",
+    state: "delivering", language: "en",
     line: ["Newest scan 18 min ago", "On-sale re-check 20 min ago"], alert: null,
   },
   {
-    state: "scans-stopped", feed: "leads", language: "en",
+    state: "scans-stopped", language: "en",
     line: ["Newest scan 4 d ago"], alert: ["Mercari scans have stopped", "JST (4 d ago)", "may already be sold"],
   },
   {
-    state: "rechecks-stalled", feed: "leads", language: "en",
+    state: "rechecks-stalled", language: "en",
     line: ["Newest scan 9 min ago", "On-sale re-check 3 h ago"],
     alert: ["On-sale re-checks have stopped", "Listings waiting for a re-check: 255."],
   },
   {
-    state: "delivering", feed: "verified", language: "en",
-    line: ["Nothing has been published to this feed yet"], alert: null,
+    state: "unavailable", language: "en",
+    line: ["Feed freshness could not be loaded"], alert: null,
+  },
+  // A link saved while the tab still had a Verified feed opens on Leads, and
+  // the retired param leaves the address.
+  {
+    state: "delivering", language: "en", savedVerifiedLink: true,
+    line: ["Newest scan 18 min ago", "On-sale re-check 20 min ago"], alert: null,
   },
   {
-    state: "rechecks-stalled", feed: "verified", language: "en",
-    line: ["Published 26 h ago"], alert: null,
+    state: "delivering", language: "ja",
+    line: ["最新スキャン 18分前", "販売中の再確認 20分前"], alert: null,
   },
   {
-    state: "scans-stopped", feed: "leads", language: "ja",
+    state: "scans-stopped", language: "ja",
     line: ["最新スキャン 4日前"], alert: ["メルカリのスキャンが止まっています", "以降（4日前）"],
   },
+  {
+    state: "rechecks-stalled", language: "ja",
+    line: ["最新スキャン 9分前", "販売中の再確認 3時間前"],
+    alert: ["販売中の再確認が止まっています", "再確認待ちが255件"],
+  },
 ];
+
+const TITLES = { en: "Mercari leads", ja: "メルカリのリード" };
 
 async function box(locator, what) {
   const b = await locator.boundingBox();
@@ -55,35 +69,72 @@ async function box(locator, what) {
   return b;
 }
 
+// Where an element's first line of text sits: a zero-size inline box placed
+// before its text rests on the baseline.
+async function baseline(locator) {
+  return locator.evaluate((element) => {
+    const probe = document.createElement("span");
+    probe.style.cssText = "display:inline-block;width:0;height:0";
+    const text = element.querySelector("span") ?? element;
+    text.prepend(probe);
+    const y = probe.getBoundingClientRect().bottom;
+    probe.remove();
+    return y;
+  });
+}
+
 const browser = await chromium.launch();
 const evidence = [];
 try {
   for (const viewport of [{ name: "desktop", width: 1440, height: 900 }, { name: "phone", width: 390, height: 844 }]) {
     for (const c of CASES) {
-      const stage = `${viewport.name} ${c.language} ${c.feed} ${c.state}`;
+      const name = `${c.language}-${c.state}${c.savedVerifiedLink ? "-saved-verified-link" : ""}`;
+      const stage = `${viewport.name} ${name}`;
       const context = await browser.newContext({ viewport, colorScheme: "dark" });
       await context.addInitScript((language) => localStorage.setItem("language", language), c.language);
       const page = await context.newPage();
       const errors = [];
       page.on("pageerror", (e) => errors.push(String(e)));
-      const feed = c.feed === "verified" ? "&feed=verified" : "";
-      await page.goto(`${appUrl}/e2e/mercari-freshness?state=${c.state}${feed}`);
+      await page.goto(`${appUrl}/e2e/mercari-freshness?state=${c.state}${c.savedVerifiedLink ? "&feed=verified" : ""}`);
 
       const line = page.getByTestId("mercari-freshness");
       await line.waitFor();
       const lineText = await line.innerText();
       for (const want of c.line) assert(lineText.includes(want), `${stage}: line "${lineText}" lacks "${want}"`);
 
-      const tabs = page.getByRole("tablist");
-      const tabsBox = await box(tabs, `${stage} feed switch`);
+      // The tab is the Leads feed alone: its title, and no feed switch.
+      const heading = page.getByRole("heading", { level: 1 });
+      await heading.waitFor();
+      assert(await heading.innerText() === TITLES[c.language], `${stage}: heading is "${await heading.innerText()}"`);
+      assert(await page.getByRole("tablist").count() === 0, `${stage}: a feed switch is still rendered`);
+      assert(await page.getByRole("tab").count() === 0, `${stage}: a feed tab is still rendered`);
+      if (c.savedVerifiedLink) {
+        const search = await page.evaluate(() => window.location.search);
+        assert(!search.includes("feed="), `${stage}: the retired feed param is still in the address: ${search}`);
+        assert(search.includes(`state=${c.state}`), `${stage}: the address lost its other params: ${search}`);
+      }
+
+      const headingBox = await box(heading, `${stage} heading`);
       const lineBox = await box(line, `${stage} freshness line`);
-      // Beside the switch where it fits, otherwise wrapped beneath it; never
-      // above it or overlapping it.
-      const beside = lineBox.x >= tabsBox.x + tabsBox.width
-        && Math.abs((lineBox.y + lineBox.height / 2) - (tabsBox.y + tabsBox.height / 2)) <= 4;
-      const beneath = lineBox.y >= tabsBox.y + tabsBox.height;
-      assert(beside || beneath, `${stage}: line ${JSON.stringify(lineBox)} sits neither beside nor beneath the switch ${JSON.stringify(tabsBox)}`);
-      if (viewport.name === "desktop") assert(beside, `${stage}: on desktop the line wraps under the switch`);
+      const subtitle = heading.locator("xpath=../following-sibling::p");
+      const subtitleBox = await box(subtitle, `${stage} subtitle`);
+      const controls = page.locator("section[aria-labelledby='mercari-leads-title'] > div").nth(1);
+      const controlsBox = await box(controls, `${stage} controls card`);
+      if (viewport.name === "desktop") {
+        // Beside the title: on its baseline, ending at the feed's right edge.
+        assert(lineBox.x >= headingBox.x + headingBox.width, `${stage}: the line ${JSON.stringify(lineBox)} is not right of the title ${JSON.stringify(headingBox)}`);
+        const drift = Math.abs(await baseline(line) - await baseline(heading));
+        assert(drift <= 1, `${stage}: the line sits ${drift}px off the title's baseline`);
+        const right = lineBox.x + lineBox.width;
+        const edge = controlsBox.x + controlsBox.width;
+        assert(Math.abs(right - edge) <= 1, `${stage}: the line ends at ${right}, the feed at ${edge}`);
+      } else {
+        // Beneath the title and above the subtitle, on the title's left edge.
+        assert(lineBox.y >= headingBox.y + headingBox.height, `${stage}: the line overlaps the title`);
+        assert(Math.abs(lineBox.x - headingBox.x) <= 1, `${stage}: the line starts at ${lineBox.x}, the title at ${headingBox.x}`);
+      }
+      assert(subtitleBox.y >= lineBox.y + lineBox.height, `${stage}: the subtitle overlaps the freshness line`);
+      assert(subtitleBox.y >= headingBox.y + headingBox.height, `${stage}: the subtitle overlaps the title`);
 
       const alerts = page.getByTestId("mercari-freshness-alert");
       if (c.alert) {
@@ -91,18 +142,15 @@ try {
         const alertText = await alerts.innerText();
         for (const want of c.alert) assert(alertText.includes(want), `${stage}: banner "${alertText}" lacks "${want}"`);
         const alertBox = await box(alerts, `${stage} banner`);
-        const rowBox = await box(tabs.locator("xpath=../.."), `${stage} switch row`);
-        assert(alertBox.y >= lineBox.y + lineBox.height, `${stage}: banner is not below the line`);
-        assert(Math.abs(alertBox.width - rowBox.width) <= 1, `${stage}: banner ${alertBox.width}px is not the row's full ${rowBox.width}px`);
+        // Above the title, as wide as the feed beneath it, a 16px gap between.
+        assert(alertBox.y + alertBox.height <= headingBox.y, `${stage}: banner is not above the title`);
+        const gap = Math.min(headingBox.y, lineBox.y) - (alertBox.y + alertBox.height);
+        assert(Math.abs(gap - 16) <= 2, `${stage}: ${gap}px between the banner and the title row`);
+        assert(Math.abs(alertBox.x - controlsBox.x) <= 1 && Math.abs(alertBox.width - controlsBox.width) <= 1,
+          `${stage}: banner ${JSON.stringify(alertBox)} does not span the feed ${JSON.stringify(controlsBox)}`);
       } else {
         assert(await alerts.count() === 0, `${stage}: unexpected banner`);
       }
-
-      // The tab's own heading still follows the switch row.
-      const heading = page.getByRole("heading", { level: 1 });
-      await heading.waitFor();
-      const headingBox = await box(heading, `${stage} heading`);
-      assert(headingBox.y >= lineBox.y + lineBox.height, `${stage}: the feed heading overlaps the freshness line`);
 
       const overflow = await page.evaluate(() => ({
         inner: window.innerWidth,
@@ -112,7 +160,7 @@ try {
       assert(overflow.doc <= overflow.inner + 1 && overflow.body <= overflow.inner + 1, `${stage}: horizontal overflow ${JSON.stringify(overflow)}`);
       assert(errors.length === 0, `${stage}: page errors ${errors.join("; ")}`);
 
-      const file = `${viewport.name}-${c.language}-${c.feed}-${c.state}.png`;
+      const file = `${viewport.name}-${name}.png`;
       await page.screenshot({ path: `${artifactRoot}/${file}`, fullPage: false });
       evidence.push({ stage, line: lineText, alert: c.alert ? await alerts.innerText() : null, screenshot: file });
       await context.close();

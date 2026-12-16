@@ -16,7 +16,6 @@ import MercariLeadsView, {
   type MercariLeadsPage,
 } from "./MercariLeadsView";
 import MercariTab from "./MercariTab";
-import type { MercariDealsPage } from "./MercariDealsView";
 
 // A priced modern raw lead with a multiple from the fresh lead scan, the shape
 // most leads take. Its title card has a reference image, and no publication
@@ -1914,69 +1913,75 @@ describe("parseMercariLeads", () => {
 });
 
 describe("MercariTab", () => {
-  const dealsPage: MercariDealsPage = { deals: [], nextCursor: null };
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const freshness = () => ({
-    lead_published_at: new Date(Date.now() - 18 * 60_000).toISOString(),
-    lead_scan_at: new Date(Date.now() - 18 * 60_000).toISOString(),
+    lead_published_at: minutesAgo(18),
+    lead_scan_at: minutesAgo(18),
     status_recheck_queued_rows: 0,
     status_confirmed_at: null,
-    deal_published_at: null,
   });
 
-  function tab(
-    leadsLoader: Loader,
-    dealsLoader = vi.fn(async () => dealsPage),
-    freshnessLoader = vi.fn(async () => freshness()),
-  ) {
+  function tab(leadsLoader: Loader, freshnessLoader = vi.fn(async () => freshness())) {
     render(
       <LanguageProvider>
-        <MercariTab leadsLoader={leadsLoader} dealsLoader={dealsLoader} freshnessLoader={freshnessLoader} />
+        <MercariTab leadsLoader={leadsLoader} freshnessLoader={freshnessLoader} />
       </LanguageProvider>,
     );
-    return dealsLoader;
+    return freshnessLoader;
   }
 
-  it("says each feed's freshness beside the switch from one read", async () => {
-    const freshnessLoader = vi.fn(async () => freshness());
-    tab(vi.fn(async () => page([RAW])), undefined, freshnessLoader);
-
-    expect(await screen.findByText("Newest scan 18 min ago")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "Verified" }));
-    expect(await screen.findByText("Nothing has been published to this feed yet")).toBeTruthy();
-    expect(screen.queryByText("Newest scan 18 min ago")).toBeNull();
-    expect(freshnessLoader).toHaveBeenCalledTimes(1);
-  });
-
-  it("opens on Leads and switches to the unchanged Verified deals view", async () => {
+  it("is the Leads feed alone, with no feed switch", async () => {
     const leadsLoader = vi.fn(async () => page([RAW]));
-    const dealsLoader = tab(leadsLoader);
+    tab(leadsLoader);
 
-    expect(screen.getByRole("tab", { name: "Leads" }).hasAttribute("data-active")).toBe(true);
     expect(await screen.findByRole("heading", { name: "Mercari leads" })).toBeTruthy();
-    expect(dealsLoader).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByRole("tab", { name: "Verified" }));
-
-    expect(await screen.findByRole("heading", { name: "Mercari deals" })).toBeTruthy();
-    expect(await screen.findByText("No Mercari listings found")).toBeTruthy();
-    expect(dealsLoader).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("heading", { name: "Mercari leads" })).toBeNull();
-    expect(window.location.search).toBe("?feed=verified");
-
-    fireEvent.click(screen.getByRole("tab", { name: "Leads" }));
-    expect(await screen.findByRole("heading", { name: "Mercari leads" })).toBeTruthy();
+    expect(await screen.findAllByTestId("mercari-lead-card")).toHaveLength(1);
+    expect(leadsLoader).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.queryByText("Verified")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Mercari deals" })).toBeNull();
     expect(window.location.search).toBe("");
   });
 
-  it("opens on Verified when the URL says so", async () => {
-    window.history.replaceState(null, "", "/dashboard?view=mercari&feed=verified");
-    const leadsLoader = vi.fn(async () => page([]));
-    const dealsLoader = tab(leadsLoader);
+  it("says the feed's freshness beside the title, from one read, and warns of nothing while the chain delivers", async () => {
+    const freshnessLoader = tab(vi.fn(async () => page([RAW])));
 
-    expect(await screen.findByRole("heading", { name: "Mercari deals" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Verified" }).hasAttribute("data-active")).toBe(true);
-    expect(leadsLoader).not.toHaveBeenCalled();
-    expect(dealsLoader).toHaveBeenCalledTimes(1);
+    const line = await screen.findByTestId("mercari-freshness");
+    expect(line.textContent).toContain("Newest scan 18 min ago");
+    const title = screen.getByRole("heading", { name: "Mercari leads" });
+    expect(line.parentElement).toBe(title.parentElement);
+    expect(screen.queryByTestId("mercari-freshness-alert")).toBeNull();
+    expect(freshnessLoader).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts the stopped-chain banner above the feed's title", async () => {
+    tab(
+      vi.fn(async () => page([RAW])),
+      vi.fn(async () => ({ ...freshness(), lead_published_at: minutesAgo(5), lead_scan_at: minutesAgo(4 * 24 * 60 + 7) })),
+    );
+
+    const banner = await screen.findByTestId("mercari-freshness-alert");
+    expect(banner.textContent).toContain("Mercari scans have stopped");
+    const title = screen.getByRole("heading", { name: "Mercari leads" });
+    expect(banner.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText("Newest scan 4 d ago").className).toContain("text-destructive");
+  });
+
+  // The tab held a second, Verified feed behind ?feed=verified until
+  // 2026-12-16. A link saved then must still open, on Leads.
+  it("opens a saved ?feed=verified link on Leads and takes the retired param out of the address", async () => {
+    window.history.replaceState(null, "", "/dashboard?view=mercari&feed=verified&lane=psa");
+    const leadsLoader = vi.fn(async () => page([PSA10]));
+    tab(leadsLoader);
+
+    expect(await screen.findByRole("heading", { name: "Mercari leads" })).toBeTruthy();
+    expect(await screen.findAllByTestId("mercari-lead-card")).toHaveLength(1);
+    expect(leadsLoader).toHaveBeenCalledTimes(1);
+    expect(leadsLoader).toHaveBeenLastCalledWith(expect.objectContaining({ lane: "psa" }), null);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(window.location.search).toBe("?view=mercari&lane=psa");
   });
 });
 

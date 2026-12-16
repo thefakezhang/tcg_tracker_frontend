@@ -4,7 +4,6 @@ import {
   MERCARI_FRESHNESS_LIMIT_MINUTES,
   leadFreshness,
   parseMercariFeedFreshness,
-  verifiedIsStale,
   type MercariFeedFreshness,
 } from "./mercari-freshness";
 
@@ -18,7 +17,6 @@ const DELIVERING: MercariFeedFreshness = {
   lead_scan_at: minutesAgo(18),
   status_recheck_queued_rows: 255,
   status_confirmed_at: minutesAgo(20),
-  deal_published_at: null,
 };
 
 describe("parseMercariFeedFreshness", () => {
@@ -36,8 +34,18 @@ describe("parseMercariFeedFreshness", () => {
       lead_scan_at: null,
       status_recheck_queued_rows: 0,
       status_confirmed_at: "2026-12-16T16:10:26.25205+00:00",
-      deal_published_at: null,
     });
+  });
+
+  // mercari_feed_freshness() still answers deal_published_at for the Verified
+  // feed the tab retired on 2026-12-16. Whatever it holds, or its absence,
+  // changes nothing the tab shows.
+  it("leaves the retired Verified feed's deal_published_at unread", () => {
+    const read = parseMercariFeedFreshness(DELIVERING);
+    for (const deal_published_at of [null, minutesAgo(26 * 60), "not a time", 7, undefined]) {
+      expect(parseMercariFeedFreshness({ ...DELIVERING, deal_published_at })).toEqual(read);
+    }
+    expect(read).not.toHaveProperty("deal_published_at");
   });
 
   it("fails closed on a malformed row", () => {
@@ -45,8 +53,12 @@ describe("parseMercariFeedFreshness", () => {
     expect(() => parseMercariFeedFreshness([DELIVERING])).toThrow("Invalid Mercari freshness response");
     expect(() => parseMercariFeedFreshness({ ...DELIVERING, lead_scan_at: "yesterday" }))
       .toThrow("Invalid Mercari freshness field: lead_scan_at");
-    expect(() => parseMercariFeedFreshness({ ...DELIVERING, deal_published_at: undefined }))
-      .toThrow("Invalid Mercari freshness field: deal_published_at");
+    for (const field of ["lead_published_at", "lead_scan_at", "status_confirmed_at"] as const) {
+      expect(() => parseMercariFeedFreshness({ ...DELIVERING, [field]: undefined }))
+        .toThrow(`Invalid Mercari freshness field: ${field}`);
+    }
+    expect(() => parseMercariFeedFreshness({ ...DELIVERING, status_recheck_queued_rows: undefined }))
+      .toThrow("Invalid Mercari freshness field: status_recheck_queued_rows");
     expect(() => parseMercariFeedFreshness({ ...DELIVERING, status_recheck_queued_rows: "255" }))
       .toThrow("Invalid Mercari freshness field: status_recheck_queued_rows");
     expect(() => parseMercariFeedFreshness({ ...DELIVERING, status_recheck_queued_rows: -1 }))
@@ -87,7 +99,6 @@ describe("leadFreshness", () => {
       lead_scan_at: null,
       status_recheck_queued_rows: null,
       status_confirmed_at: null,
-      deal_published_at: null,
     };
     expect(leadFreshness(empty, NOW)).toEqual({ state: "scans_stopped", scanAt: null, publishedAt: null });
   });
@@ -102,13 +113,5 @@ describe("leadFreshness", () => {
     expect(leadFreshness({ ...stalled, status_recheck_queued_rows: null }, NOW).state).toBe("delivering");
     // A stopped chain stops the lane too, and is reported as the chain.
     expect(leadFreshness({ ...stalled, lead_scan_at: minutesAgo(300) }, NOW).state).toBe("scans_stopped");
-  });
-});
-
-describe("verifiedIsStale", () => {
-  it("marks a verified publication older than a day, and never a feed that has not published", () => {
-    expect(verifiedIsStale({ ...DELIVERING, deal_published_at: minutesAgo(23 * 60) }, NOW)).toBe(false);
-    expect(verifiedIsStale({ ...DELIVERING, deal_published_at: minutesAgo(25 * 60) }, NOW)).toBe(true);
-    expect(verifiedIsStale(DELIVERING, NOW)).toBe(false);
   });
 });
