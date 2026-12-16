@@ -11,10 +11,10 @@ Slowbro (Vending Series 3, card 816565) had 19 stored sales in three months acro
 
 ## What it shows
 
-- One row per condition with any sale in the last 90 days, NM first, showing the sales in 60 days, the last sale with its date, and the 90-day range. The range column is hidden on phones.
+- One row per condition with any sale in the last 90 days, NM first, showing the sales in 60 days, the last sale's price, and the 90-day range. The range column is hidden on phones.
 - An amber "thin" badge on a condition with fewer than 3 sales in 60 days, and one line explaining that those conditions get no TCGplayer price in the tables above.
-- The recent sale buckets, newest first: six of them, with "Show all".
-- A note that a date is the start of TCGplayer's three-day sale bucket.
+- The recent sale buckets, newest first, as condition and price: six of them, with "Show all".
+- No date on any sale (operator, 2026-12-15: "dont give the timing of the sale"). The 60-day count and the newest-first order are all the panel says about when.
 - Prices are in USD, or in yen when the display currency is JPY.
 
 ## Architecture
