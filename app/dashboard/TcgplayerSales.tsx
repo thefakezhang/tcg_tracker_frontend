@@ -10,8 +10,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatDate } from "@/lib/dates";
-import { useLanguage } from "./LanguageContext";
 import { formatJpy, formatUsd } from "@/lib/money";
 import { useTranslation } from "@/lib/i18n";
 import { useCurrency } from "./CurrencyContext";
@@ -32,10 +30,11 @@ const RECENT_SHOWN = 6;
 // only for a condition with 3 sales in 60 days; this lists the sales
 // themselves, marking a condition under that bar as thin, so a card that
 // sells a copy a month still shows what it sold for. Reference only: nothing
-// here feeds a price or an ROI.
+// here feeds a price or an ROI. No sale is dated (operator, 2026-12-15: "dont
+// give the timing of the sale"); the 60-day count and the newest-first list are
+// all it says about when.
 export function TcgplayerSales({ rows }: { rows: TcgSaleRow[] | null }) {
   const { t } = useTranslation();
-  const { language } = useLanguage();
   const { displayCurrency, convertPrice } = useCurrency();
   const [showAll, setShowAll] = useState(false);
   // The day the panel opened; a card left open overnight keeps its window.
@@ -51,7 +50,6 @@ export function TcgplayerSales({ rows }: { rows: TcgSaleRow[] | null }) {
     return formatUsd(usd);
   };
   const range = (low: number, high: number) => (high > low ? `${money(low)} - ${money(high)}` : money(low));
-  const day = (iso: string) => formatDate(iso, language);
   const anyThin = summary.conditions.some((c) => c.thin);
   const buckets = showAll ? summary.buckets : summary.buckets.slice(0, RECENT_SHOWN);
 
@@ -101,10 +99,7 @@ export function TcgplayerSales({ rows }: { rows: TcgSaleRow[] | null }) {
                         )}
                       </div>
                     </TableCell>
-                    <TableCell>
-                      <div className="tabular-nums">{range(c.last.low, c.last.high)}</div>
-                      <div className="text-xs text-muted-foreground">{day(c.last.date)}</div>
-                    </TableCell>
+                    <TableCell className="tabular-nums">{range(c.last.low, c.last.high)}</TableCell>
                     <TableCell className="hidden tabular-nums sm:table-cell">{range(c.low, c.high)}</TableCell>
                   </TableRow>
                 ))}
@@ -115,7 +110,7 @@ export function TcgplayerSales({ rows }: { rows: TcgSaleRow[] | null }) {
           <h4 className="mb-1 mt-3 text-xs font-medium text-muted-foreground">{t("tcgSales.recent")}</h4>
           <ul className="space-y-0.5 text-sm">
             {buckets.map((b) => (
-              <SaleLine key={`${b.date}|${b.condition}`} bucket={b} day={day} range={range} t={t} />
+              <SaleLine key={`${b.date}|${b.condition}`} bucket={b} range={range} t={t} />
             ))}
           </ul>
           {summary.buckets.length > RECENT_SHOWN && (
@@ -127,7 +122,6 @@ export function TcgplayerSales({ rows }: { rows: TcgSaleRow[] | null }) {
               {showAll ? t("tcgSales.showFewer") : t("tcgSales.showAll", { count: summary.buckets.length })}
             </button>
           )}
-          <p className="mt-1 text-xs text-muted-foreground">{t("tcgSales.bucketNote")}</p>
         </>
       )}
     </section>
@@ -142,18 +136,15 @@ function conditionLabel(code: string, t: T): string {
 
 function SaleLine({
   bucket,
-  day,
   range,
   t,
 }: {
   bucket: TcgSaleBucket;
-  day: (iso: string) => string;
   range: (low: number, high: number) => string;
   t: T;
 }) {
   return (
     <li className="flex flex-wrap items-baseline gap-x-2">
-      <span className="w-28 shrink-0 text-xs text-muted-foreground">{day(bucket.date)}</span>
       <span className="w-16 shrink-0 font-medium">{conditionLabel(bucket.condition, t)}</span>
       <span className="tabular-nums">
         {bucket.copies > 1 && `${bucket.copies} × `}
