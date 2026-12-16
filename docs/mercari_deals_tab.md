@@ -45,6 +45,9 @@ Anything else fails closed rather than rendering.
 
 Backend contract: `docs/mercari_source_discovery.md` in the backend repo, section "Market-listing evidence boundary", and migrations `000254` and `000255`.
 
+Beside the switch, the Verified feed says when its publication last published (`deal_published_at` from `mercari_feed_freshness()`, backend `000715`, tcg_tracker #3248), amber once it is older than a day, the bound at which the view stops calling a deal fresh; until the first publication it says nothing has been published to this feed yet, which on 2026-12-16 was true (`jp_mercari_publications` held no row).
+The stopped-chain banner is the Leads feed's alone; see "Freshness and the stopped-chain banner" in [Mercari leads](mercari_leads_tab.md).
+
 ## Operator journey
 
 Open Mercari from the dashboard navigation and select Verified.

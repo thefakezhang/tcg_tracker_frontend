@@ -1915,15 +1915,37 @@ describe("parseMercariLeads", () => {
 
 describe("MercariTab", () => {
   const dealsPage: MercariDealsPage = { deals: [], nextCursor: null };
+  const freshness = () => ({
+    lead_published_at: new Date(Date.now() - 18 * 60_000).toISOString(),
+    lead_scan_at: new Date(Date.now() - 18 * 60_000).toISOString(),
+    status_recheck_queued_rows: 0,
+    status_confirmed_at: null,
+    deal_published_at: null,
+  });
 
-  function tab(leadsLoader: Loader, dealsLoader = vi.fn(async () => dealsPage)) {
+  function tab(
+    leadsLoader: Loader,
+    dealsLoader = vi.fn(async () => dealsPage),
+    freshnessLoader = vi.fn(async () => freshness()),
+  ) {
     render(
       <LanguageProvider>
-        <MercariTab leadsLoader={leadsLoader} dealsLoader={dealsLoader} />
+        <MercariTab leadsLoader={leadsLoader} dealsLoader={dealsLoader} freshnessLoader={freshnessLoader} />
       </LanguageProvider>,
     );
     return dealsLoader;
   }
+
+  it("says each feed's freshness beside the switch from one read", async () => {
+    const freshnessLoader = vi.fn(async () => freshness());
+    tab(vi.fn(async () => page([RAW])), undefined, freshnessLoader);
+
+    expect(await screen.findByText("Newest scan 18 min ago")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Verified" }));
+    expect(await screen.findByText("Nothing has been published to this feed yet")).toBeTruthy();
+    expect(screen.queryByText("Newest scan 18 min ago")).toBeNull();
+    expect(freshnessLoader).toHaveBeenCalledTimes(1);
+  });
 
   it("opens on Leads and switches to the unchanged Verified deals view", async () => {
     const leadsLoader = vi.fn(async () => page([RAW]));

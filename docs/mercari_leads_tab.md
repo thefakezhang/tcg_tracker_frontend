@@ -85,6 +85,26 @@ It holds a `Leads | Verified` switch: Leads is `MercariLeadsView` and the defaul
 The two are separate publications with separate rules, so each keeps its own view, API route and parser, and the switch only chooses which one renders.
 The header title is "Mercari"; each feed has its own heading.
 
+### Freshness and the stopped-chain banner (tcg_tracker #3248)
+
+Beside the switch, each feed says how fresh it is, and the Leads feed warns when the laptop's Mercari chain has stopped delivering.
+Twice the chain stopped for days (tcg_tracker #3156, five days; #3195, four days) while this feed looked ordinary and aged out; the operator asked for freshness on the tabs on 2026-12-16.
+
+- `MercariFreshness` loads `/api/mercari-freshness` once for both feeds, again every five minutes and whenever the page comes back into view, and counts the ages on between reads.
+  A later failed read keeps the last good answer; a first failed read says freshness could not be loaded, and a 401 or 403 shows nothing because the feed below already explains it.
+- The route checks the session and `source_run_is_operator()`, then answers the one row of the backend function `mercari_feed_freshness()` (migration `000715`), validated by `parseMercariFeedFreshness` in `lib/mercari-freshness.ts`, fail closed.
+- The Leads line reads "Newest scan 18 min ago · On-sale re-check 20 min ago", with the exact time in JST on hover.
+  The newest scan is the newest publication that read a scan run its predecessor had not (`lead_scan_at`), never the publication's own time: the publication runs on its own timer and kept publishing every 30 minutes through both outages.
+- `leadFreshness` applies the two rules of the estate's chain-down check, `scripts/report-mercari-chain.sh` in the backend (#3198), at its default limits (`MERCARI_FRESHNESS_LIMIT_MINUTES`, 120 minutes, change both together):
+  - no new scan for 120 minutes, or none in 14 days, or none ever: a red banner, "Mercari scans have stopped", with the time of the newest scan and that the leads below may already be sold;
+  - scans continue, the newest publication queued deals for the status re-check lane, and the lane has confirmed none still on sale for 120 minutes: an amber banner, "On-sale re-checks have stopped", because a "Still on sale" mark may then be out of date.
+  The second is not shown while the first is, because a stopped chain stops the lane too.
+- The function is the one the estate check reads, so the banner and the operator's alert cannot disagree.
+
+Non-goals: saying why the chain stopped or restarting it (the laptop's auto-resume journal and the backend `docs/mercari_rollout_handoff.md` do), changing any lead card's own age, and push notifications (#3198).
+
+`npm run test:e2e:mercari-freshness` renders the real tab at `app/e2e/mercari-freshness` in each state at desktop and phone widths, in English and Japanese, and checks the line sits beside or beneath the switch, the banner spans the row below it, and nothing overflows.
+
 ### Read route
 
 `MercariLeadsView` loads `/api/mercari-leads` with a private no-store request.
