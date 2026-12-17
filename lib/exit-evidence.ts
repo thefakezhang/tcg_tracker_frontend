@@ -101,26 +101,27 @@ export interface ExitSaleEvidence {
   count: number;
   windowDays: number;
   lastSaleDate: string | null;
-  // The backend's thin rule (compute_price_lanes, 000716): three sales or
-  // fewer, or a window that had to widen to 180 days. A thin 130point exit
-  // ranks below a TCGplayer exit with recent sales; it is shown, not hidden.
+  // The backend's verdict (best_buy_thin, compute_price_lanes in 000716): a
+  // 130point median of three sales or fewer, or over a 180-day window. Such
+  // an exit ranks below a TCGplayer exit with recent sales; it is shown, not
+  // hidden. Read, never recomputed here: the rule is about 130point medians,
+  // and a TCGplayer exit's count is copies sold in 30 days, which the same
+  // arithmetic would call thin whenever three or fewer copies sold.
   thin: boolean;
 }
-
-const THIN_MAX_SALES = 3;
-const THIN_WINDOW_DAYS = 180;
 
 export function exitSaleEvidence(
   count: number | null | undefined,
   windowDays: number | null | undefined,
   lastSaleDate: string | null | undefined,
+  thin: boolean | null | undefined,
 ): ExitSaleEvidence | null {
   if (count == null || windowDays == null) return null;
   return {
     count,
     windowDays,
     lastSaleDate: lastSaleDate ?? null,
-    thin: count <= THIN_MAX_SALES || windowDays >= THIN_WINDOW_DAYS,
+    thin: thin === true,
   };
 }
 
@@ -131,17 +132,28 @@ export function exitSaleEvidence(
 // fell under the liquidity bar; the rest sold nothing, and saying so is the
 // honest answer rather than silence. Returns the key and its parameters so the
 // caller can interpolate through useTranslation.
+//
+// "Nothing sold" needs a stated zero. A null count is evidence nobody
+// computed (an MTG printing with no liquidity row, a Pokemon exit before
+// backend 000716), and calling that "no copy has sold" would invent a fact.
+//
+// When the exit carries its own sales line (a Pokemon exit since 000716), the
+// line already says what sold and when, and Pokemon has no liquidity bar for
+// the "under the liquidity bar" wording to refer to, so there is nothing to
+// add.
 export function exitEvidenceDetail(
   evidence: ExitEvidence | null | undefined,
   lastSaleDate: string | null | undefined,
   qty30d: number | null | undefined,
+  sales: ExitSaleEvidence | null = null,
 ): { key: TranslationKey; params?: Record<string, string | number> } | null {
-  if (evidence !== "sale_unmeasured") return null;
+  if (evidence !== "sale_unmeasured" || sales) return null;
   if (lastSaleDate) {
     return {
       key: "exitEvidence.unmeasured.lastSold",
       params: { date: lastSaleDate, qty: qty30d ?? 0 },
     };
   }
-  return { key: "exitEvidence.unmeasured.noSale" };
+  if (qty30d === 0) return { key: "exitEvidence.unmeasured.noSale" };
+  return null;
 }

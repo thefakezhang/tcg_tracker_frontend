@@ -60,23 +60,26 @@ export function PriceCell({ entry, align = "left", badgeVariant = "secondary" }:
   // alone is only discouraging.
   const evidenceKey = exitEvidenceMarkerKey(entry.evidence);
   const evidenceTitleKey = exitEvidenceTitleKey(entry.evidence);
+
+  // The sales the exit rests on, beside every exit that has them (#3270): a
+  // two-sale median or a 180-day window reads as thin before anyone acts on
+  // it. Thin is the backend's verdict (best_buy_thin), shown, never hidden,
+  // and only ever about a 130point median.
+  const sales = exitSaleEvidence(entry.saleCount, entry.saleWindowDays, entry.lastSaleDate, entry.thin);
+  const salesParams = sales
+    ? { count: sales.count, window: sales.windowDays, date: formatDate(sales.lastSaleDate, language) }
+    : undefined;
+
   const evidenceDetail = exitEvidenceDetail(
     entry.evidence,
     entry.lastSaleDate,
     entry.qty30d,
+    sales,
   );
   const evidenceTitle = evidenceTitleKey
     ? evidenceDetail
       ? `${t(evidenceTitleKey)} ${t(evidenceDetail.key, evidenceDetail.params)}`
       : t(evidenceTitleKey)
-    : undefined;
-
-  // The sales the exit rests on, beside every exit that has them (#3270): a
-  // two-sale median or a 180-day window reads as thin before anyone acts on
-  // it. Thin is the backend's rule, and it is shown, never hidden.
-  const sales = exitSaleEvidence(entry.saleCount, entry.saleWindowDays, entry.lastSaleDate);
-  const salesParams = sales
-    ? { count: sales.count, window: sales.windowDays, date: formatDate(sales.lastSaleDate, language) }
     : undefined;
 
   return (

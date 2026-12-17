@@ -257,14 +257,18 @@ async function computeAndInsert(
   psaMode: "non-psa" | "psa",
   tier: number | null,
 ): Promise<number> {
-  // The sales behind a Pokemon exit, its count and window (backend 000716,
-  // #3270). Only pokemon_price_summaries has the columns; MTG's evidence is
-  // its liquidity table's, already in last_sale_date and qty_30d.
-  const saleCols = game === "pokemon" ? ",\n      best_buy_sale_count, best_buy_sale_window_days" : "";
+  // The sales behind a Pokemon exit, its count and window, and whether it is
+  // a thin 130point median (backend 000716, #3270). Only
+  // pokemon_price_summaries has the columns; MTG's evidence is its liquidity
+  // table's, already in last_sale_date and qty_30d.
+  const saleCols = game === "pokemon"
+    ? ",\n      best_buy_sale_count, best_buy_sale_window_days, best_buy_thin"
+    : "";
   const saleUpdates = game === "pokemon"
     ? `
       best_buy_sale_count = EXCLUDED.best_buy_sale_count,
-      best_buy_sale_window_days = EXCLUDED.best_buy_sale_window_days,`
+      best_buy_sale_window_days = EXCLUDED.best_buy_sale_window_days,
+      best_buy_thin = EXCLUDED.best_buy_thin,`
     : "";
   const query = `
     INSERT INTO ${summariesTable} (

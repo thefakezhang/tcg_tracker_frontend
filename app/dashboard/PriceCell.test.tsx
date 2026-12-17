@@ -91,11 +91,30 @@ describe("PriceCell exit evidence (#3270)", () => {
   it("shows a thin exit in amber rather than hiding it", () => {
     renderCell(entry({
       kind: "sold", evidence: "sale_measured", locationName: "130point",
-      saleCount: 2, saleWindowDays: 90, lastSaleDate: null,
+      saleCount: 2, saleWindowDays: 90, lastSaleDate: null, thin: true,
     }));
     const line = screen.getByText("2 sold · 90d");
     expect(line.className).toMatch(/text-amber-600/);
     expect(line.getAttribute("title")).toMatch(/^Thin/);
+  });
+
+  // Thin is the backend's verdict on a 130point median. A TCGplayer exit's
+  // two copies in 30 days are not a thin median and must not read as one.
+  it("keeps a TCGplayer exit's sales neutral and drops the liquidity-bar wording", () => {
+    renderCell(entry({
+      kind: "sold", evidence: "sale_unmeasured", locationName: "tcgplayer",
+      saleCount: 2, saleWindowDays: 30, lastSaleDate: "2026-12-10", qty30d: 2, thin: false,
+    }));
+    const line = screen.getByText(/^2 sold · 30d · last /);
+    expect(line.className).toMatch(/text-muted-foreground/);
+    expect(line.getAttribute("title")).not.toMatch(/^Thin/);
+    const marker = screen.getByText("unverified");
+    expect(marker.getAttribute("title")).not.toMatch(/liquidity bar/);
+  });
+
+  it("does not claim nothing sold when the count is unknown", () => {
+    renderCell(entry({ kind: "sold", evidence: "sale_unmeasured", locationName: "tcgplayer" }));
+    expect(screen.getByText("unverified").getAttribute("title")).not.toMatch(/No copy has sold/);
   });
 
   it("shows nothing for an exit with no published count", () => {

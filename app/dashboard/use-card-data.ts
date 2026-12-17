@@ -410,6 +410,9 @@ export interface PriceEntry {
   // in 30 days. Shown beside the exit with lastSaleDate.
   saleCount?: number | null;
   saleWindowDays?: number | null;
+  // The backend's verdict that the exit is a thin 130point median (n <= 3 or
+  // a 180-day window; best_buy_thin, 000716). Flagged, never recomputed here.
+  thin?: boolean | null;
   // The interquartile spread of the comps this price is the median of, in the
   // same currency as `price`. Both set or both null - one alone cannot draw a
   // bar, and the database CHECK enforces that pairing. Null for any source
@@ -576,6 +579,7 @@ export interface SummaryRow {
   best_buy_qty_30d: number | null;
   best_buy_sale_count?: number | null;
   best_buy_sale_window_days?: number | null;
+  best_buy_thin?: boolean | null;
   best_buy_p25: number | null;
   best_buy_p75: number | null;
   best_sell_price: number | null;
@@ -615,6 +619,7 @@ export function summaryRowToCardRow(row: SummaryRow, cardDefKey: string): CardRo
           qty30d: row.best_buy_qty_30d ?? null,
           saleCount: row.best_buy_sale_count ?? null,
           saleWindowDays: row.best_buy_sale_window_days ?? null,
+          thin: row.best_buy_thin ?? null,
           p25: row.best_buy_p25 ?? null,
           p75: row.best_buy_p75 ?? null,
         }

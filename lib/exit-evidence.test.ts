@@ -70,12 +70,20 @@ describe("exitEvidenceDetail", () => {
     });
   });
 
-  // A missing date is a fact - nothing sold in the window - not an absence to
-  // paper over.
-  it("says nothing sold when there is no date", () => {
-    expect(exitEvidenceDetail("sale_unmeasured", null, null)).toEqual({
+  // A stated zero with no date is a fact - nothing sold in the window - not an
+  // absence to paper over.
+  it("says nothing sold when the count is a stated zero", () => {
+    expect(exitEvidenceDetail("sale_unmeasured", null, 0)).toEqual({
       key: "exitEvidence.unmeasured.noSale",
     });
+  });
+
+  // No count at all is evidence nobody computed (an MTG printing with no
+  // liquidity row, a Pokemon exit before backend 000716): saying "no copy has
+  // sold" there would invent the fact.
+  it("says nothing when the count is unknown", () => {
+    expect(exitEvidenceDetail("sale_unmeasured", null, null)).toBeNull();
+    expect(exitEvidenceDetail("sale_unmeasured", undefined, undefined)).toBeNull();
   });
 
   it("reports a zero quantity rather than dropping the date", () => {
@@ -83,6 +91,13 @@ describe("exitEvidenceDetail", () => {
       key: "exitEvidence.unmeasured.lastSold",
       params: { date: "2026-10-01", qty: 0 },
     });
+  });
+
+  // A Pokemon TCGplayer exit carries its own sales line since backend 000716,
+  // and Pokemon has no liquidity bar for the detail's wording to refer to.
+  it("adds nothing beside an exit that shows its own sales", () => {
+    const sales = exitSaleEvidence(4, 30, "2026-12-10", false);
+    expect(exitEvidenceDetail("sale_unmeasured", "2026-12-10", 4, sales)).toBeNull();
   });
 
   it("has nothing to add for a measured exit", () => {
@@ -102,7 +117,7 @@ describe("exitEvidenceTitleKey", () => {
 
 describe("exitSaleEvidence", () => {
   it("carries the count, window and newest sale", () => {
-    expect(exitSaleEvidence(9, 45, "2026-12-01")).toEqual({
+    expect(exitSaleEvidence(9, 45, "2026-12-01", false)).toEqual({
       count: 9,
       windowDays: 45,
       lastSaleDate: "2026-12-01",
@@ -110,21 +125,24 @@ describe("exitSaleEvidence", () => {
     });
   });
 
-  // The backend's thin rule (000716): n <= 3, or a 180-day window.
-  it("flags a two-sale median and a 180-day window as thin", () => {
-    expect(exitSaleEvidence(2, 90, "2026-11-20")?.thin).toBe(true);
-    expect(exitSaleEvidence(3, 45, null)?.thin).toBe(true);
-    expect(exitSaleEvidence(8, 180, "2026-08-02")?.thin).toBe(true);
-    expect(exitSaleEvidence(4, 90, "2026-11-20")?.thin).toBe(false);
+  // Thin is the backend's verdict (best_buy_thin, 000716), read as given.
+  it("takes thin from the backend rather than recomputing it", () => {
+    expect(exitSaleEvidence(2, 90, "2026-11-20", true)?.thin).toBe(true);
+    expect(exitSaleEvidence(8, 180, "2026-08-02", true)?.thin).toBe(true);
+    expect(exitSaleEvidence(4, 90, "2026-11-20", false)?.thin).toBe(false);
+  });
+
+  // A TCGplayer exit's count is copies sold in 30 days, and the 130point rule
+  // is not about it: two copies a month is not a thin median.
+  it("does not call a TCGplayer exit thin on its count", () => {
+    expect(exitSaleEvidence(2, 30, "2026-12-10", false)?.thin).toBe(false);
+    expect(exitSaleEvidence(1, 30, "2026-12-10", null)?.thin).toBe(false);
+    expect(exitSaleEvidence(3, 30, "2026-12-10", undefined)?.thin).toBe(false);
   });
 
   it("shows nothing without both a count and a window", () => {
-    expect(exitSaleEvidence(null, 45, "2026-12-01")).toBeNull();
-    expect(exitSaleEvidence(5, null, "2026-12-01")).toBeNull();
-    expect(exitSaleEvidence(undefined, undefined, undefined)).toBeNull();
-  });
-
-  it("keeps a zero count, which is a statement", () => {
-    expect(exitSaleEvidence(0, 30, null)).toEqual({ count: 0, windowDays: 30, lastSaleDate: null, thin: true });
+    expect(exitSaleEvidence(null, 45, "2026-12-01", false)).toBeNull();
+    expect(exitSaleEvidence(5, null, "2026-12-01", false)).toBeNull();
+    expect(exitSaleEvidence(undefined, undefined, undefined, undefined)).toBeNull();
   });
 });

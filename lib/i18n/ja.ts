@@ -790,7 +790,7 @@ const ja: { [K in keyof typeof en]: string } = {
   "exitEvidence.sales": "{count}件 · {window}日",
   "exitEvidence.salesLast": "{count}件 · {window}日 · 最終 {date}",
   "exitEvidence.sales.title": "この出口価格の根拠となる成約: {window}日間で{count}件。",
-  "exitEvidence.sales.thinTitle": "根拠が薄い: {window}日間で{count}件。3件以下、または180日の期間は、直近の成約があるTCGplayerの出口より下位になる。",
+  "exitEvidence.sales.thinTitle": "根拠が薄い: {window}日間で{count}件。成約3件以下、または180日間の130point中央値は、直近の成約があるTCGplayerの出口より下位になる。",
   "cardBrowser.measuredExitsOnly": "検証済み出口のみ",
   "cardBrowser.measuredExitsOnlyHint": "買取提示、または直近の出来高を伴う成約に裏付けられた出口のみ。入手できる最良の数値ではあるが流通の証拠がない78,279件を除外する。",
   "cardBrowser.buyInPrefix": "仕入れ地域: ",

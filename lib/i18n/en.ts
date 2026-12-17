@@ -788,7 +788,7 @@ const en = {
   "exitEvidence.sales": "{count} sold · {window}d",
   "exitEvidence.salesLast": "{count} sold · {window}d · last {date}",
   "exitEvidence.sales.title": "The sales this exit rests on: {count} in its {window}-day window.",
-  "exitEvidence.sales.thinTitle": "Thin: {count} sales in a {window}-day window. Three or fewer sales, or a 180-day window, ranks below a TCGplayer exit with recent sales.",
+  "exitEvidence.sales.thinTitle": "Thin: {count} sales in a {window}-day window. A 130point median of three sales or fewer, or over a 180-day window, ranks below a TCGplayer exit with recent sales.",
   "cardBrowser.measuredExitsOnly": "Measured exits",
   "cardBrowser.measuredExitsOnlyHint": "Only exits backed by a committed offer or a sale with recent volume. Screens out the 78,279 exits that are the best figure available but show no evidence the printing still trades.",
   "cardBrowser.buyInPrefix": "Buy in: ",
