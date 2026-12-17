@@ -257,11 +257,24 @@ async function computeAndInsert(
   psaMode: "non-psa" | "psa",
   tier: number | null,
 ): Promise<number> {
+  // The sales behind a Pokemon exit, its count and window, and whether it is
+  // a thin 130point median (backend 000716, #3270). Only
+  // pokemon_price_summaries has the columns; MTG's evidence is its liquidity
+  // table's, already in last_sale_date and qty_30d.
+  const saleCols = game === "pokemon"
+    ? ",\n      best_buy_sale_count, best_buy_sale_window_days, best_buy_thin"
+    : "";
+  const saleUpdates = game === "pokemon"
+    ? `
+      best_buy_sale_count = EXCLUDED.best_buy_sale_count,
+      best_buy_sale_window_days = EXCLUDED.best_buy_sale_window_days,
+      best_buy_thin = EXCLUDED.best_buy_thin,`
+    : "";
   const query = `
     INSERT INTO ${summariesTable} (
       card_id, tier, psa_grade,
       best_buy_price, best_buy_currency, best_buy_symbol, best_buy_location, best_buy_region, best_buy_normalized, best_buy_kind,
-      best_buy_evidence, best_buy_last_sale_date, best_buy_qty_30d,
+      best_buy_evidence, best_buy_last_sale_date, best_buy_qty_30d${saleCols},
       best_buy_p25, best_buy_p75,
       best_sell_price, best_sell_currency, best_sell_symbol, best_sell_location, best_sell_region, best_sell_normalized, best_sell_kind,
       roi, net_roi, updated_at
@@ -269,7 +282,7 @@ async function computeAndInsert(
     SELECT
       card_id, tier, psa_grade,
       best_buy_price, best_buy_currency, best_buy_symbol, best_buy_location, best_buy_region, best_buy_normalized, best_buy_kind,
-      best_buy_evidence, best_buy_last_sale_date, best_buy_qty_30d,
+      best_buy_evidence, best_buy_last_sale_date, best_buy_qty_30d${saleCols},
       best_buy_p25, best_buy_p75,
       best_sell_price, best_sell_currency, best_sell_symbol, best_sell_location, best_sell_region, best_sell_normalized, best_sell_kind,
       roi, net_roi, now()
@@ -284,7 +297,7 @@ async function computeAndInsert(
       best_buy_kind = EXCLUDED.best_buy_kind,
       best_buy_evidence = EXCLUDED.best_buy_evidence,
       best_buy_last_sale_date = EXCLUDED.best_buy_last_sale_date,
-      best_buy_qty_30d = EXCLUDED.best_buy_qty_30d,
+      best_buy_qty_30d = EXCLUDED.best_buy_qty_30d,${saleUpdates}
       best_buy_p25 = EXCLUDED.best_buy_p25,
       best_buy_p75 = EXCLUDED.best_buy_p75,
       best_sell_price = EXCLUDED.best_sell_price,

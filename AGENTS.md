@@ -472,6 +472,18 @@ Nothing is marked "fine": a badge on the other 243,002 rows would train the eye 
 The tooltip carries provenance rather than a warning, because 56% of unmeasured exits DID sell recently and merely fell under the liquidity bar.
 "Last sold 2026-10-09, 2 copies in 30 days" is actionable; "unverified" alone is only discouraging.
 
+**A played copy's stepped exit and the sales behind every exit (backend #3270, migration 000716).**
+A tier-2 (played) lane with no sale in its own condition may exit on 130point's all-condition median at the measured moderately-played step (x 0.672 / 0.906), and that exit is `best_buy_evidence = 'sale_condition_stepped'`.
+`PriceCell` marks it "MP step" in the same amber badge as `sale_unmeasured`, with the step in its tooltip, and the measured-exits filter does not admit it: it is a sale of other copies, not of this condition.
+Under every exit that has them, `PriceCell` shows the sales the price rests on, `best_buy_sale_count` in `best_buy_sale_window_days` and the newest sale (`best_buy_last_sale_date`), from 130point's published n and window, or a Pokemon TCGplayer exit's copies sold in 30 days (`exitSaleEvidence`, `lib/exit-evidence.ts`).
+The line turns amber only when the backend flags the exit, `best_buy_thin`: a 130point median of three sales or fewer, or over a 180-day window, the rule under which it ranks below a TCGplayer exit with recent sales; a thin exit is shown, never hidden.
+A condition-stepped exit is flagged by the same test, because the 130point median under its step is just as thin, but it never ranks below a TCGplayer exit on that account: it already ranks after every sale of its tier.
+So its tooltip (`exitEvidence.sales.thinSteppedTitle`) names the median the MP step is taken from and leaves out the ranking sentence, which only a non-stepped thin exit carries; `exitSalesTitleKey` makes the choice.
+The flag is read, never recomputed here, because the rule is about 130point medians: applied to a TCGplayer exit's 30-day count it would have painted 4,078 of 7,961 near-mint TCGplayer exits amber on 2026-12-17, with a tooltip saying they rank below a TCGplayer exit.
+An unmeasured exit that shows its own sales line drops the "under the liquidity bar" detail from its tooltip, since Pokemon has no liquidity bar and the line already says what sold; and "No copy has sold in 30 days" needs a stated zero count, because a null count is evidence nobody computed.
+Its title changes too (`exitEvidence.unmeasured.withSalesTitle`, chosen by `exitEvidenceTitleKey`): the usual one says nothing shows the printing still trades, which is the MTG liquidity reading and would contradict a "4 sold · 30d" line under a Pokemon TCGplayer exit, which is unmeasured only because no comp spread backs its price.
+The columns arrive through `select("*")` on the browser view and the lane function, so the read is safe before the backend migration lands (they read as absent), while `aggregate-prices` writes them for Pokemon only and must be deployed after 000716 is applied, or its insert names columns that do not exist yet.
+
 `applyMeasuredExitQuery` is the filter, and it is the stronger sibling of `applySoldEvidenceQuery`.
 That one keys on the kind, so it excludes estimates but admits every completed sale - its promise of "backed by a completed transaction" is true and insufficient, since a four-month-old sale on a card with 189 copies sitting unsold passes it.
 The two compose: both on means measured SALES only, excluding bids.
