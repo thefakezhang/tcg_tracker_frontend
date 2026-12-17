@@ -123,6 +123,8 @@ const BASE: MercariLead = {
   cross_check_ebay_sales: null,
   cross_check_tcgplayer_usd: null,
   cross_check_tcgplayer_sales: null,
+  crack_cap_psa_grade: null,
+  crack_cap_usd: null,
   group: { rows: 1, listings: 1, askMin: 109000, askMax: 109000, memberIds: ["m10425422029"] },
 };
 

@@ -244,6 +244,12 @@ export type MercariLead = {
   cross_check_ebay_sales: number | null;
   cross_check_tcgplayer_usd: number | null;
   cross_check_tcgplayer_sales: number | null;
+  // The crack check of another grader's slab (backend 000721, #3313): the
+  // Card Ladder PSA grade (9, else 8) and its price that cap a priced crack
+  // row's raw Near Mint value. Both are set on every priced crack row and
+  // null on every other row; the view returns them only on a crack basis.
+  crack_cap_psa_grade: number | null;
+  crack_cap_usd: number | null;
   // The group a feed row stands for; null on a group member read in full.
   group: MercariLeadGroup | null;
 };
@@ -348,6 +354,31 @@ const VALUE_CONDITIONS = new Set(["nm", "nm_lp", "lp", "mp", "damaged"]);
 // The raw lanes, one per era of the card's set (backend 000681, #2905).
 const RAW_LANES: ReadonlySet<MercariLeadLane> = new Set(["modern_raw", "mid_raw", "vintage_raw"]);
 const CROSS_CHECKS: ReadonlySet<string> = new Set(["agree", "disagree", "not_checked"]);
+// A listing whose title names another grader's slab (ARS, BGS, CGC and
+// others) is valued as if cracked out and sold raw at Near Mint, capped at the
+// card's Card Ladder PSA 9 price, else PSA 8 (backend 000721, #3313). Its
+// value basis marks it, priced or unpriced, and names the raw value's source.
+export const CRACK_VALUE_BASES: ReadonlySet<string> = new Set(["crack_ebay_rule_v0", "crack_tcgplayer_market_v0"]);
+// The bases valued from TCGplayer, whose window can be 30 days.
+const TCGPLAYER_BASES: ReadonlySet<string> = new Set(["tcgplayer_market_v0", "crack_tcgplayer_market_v0"]);
+// The grades whose Card Ladder price can cap a crack row: 9, else 8, never 10.
+const CRACK_CAP_GRADES: ReadonlySet<number> = new Set([8, 9]);
+// The screen evidence of an unpriced crack row with a raw value is the most
+// the crack rule could ever value it at, min(raw, cap): the raw Near Mint
+// value itself (crack_raw_nm), or, when the card's Card Ladder PSA 9 (else
+// PSA 8) price is under it, that price (crack_capped_nm). An unpriced row
+// carries no cap columns, so the note names no cap grade.
+export const CRACK_SCREEN_SOURCE = "crack_raw_nm";
+export const CRACK_CAPPED_SCREEN_SOURCE = "crack_capped_nm";
+
+export function isCrackLead(lead: Pick<MercariLead, "value_basis">): boolean {
+  return CRACK_VALUE_BASES.has(lead.value_basis);
+}
+
+// Dollars to whole cents, so two numeric(12,2) values compare exactly.
+function cents(usd: number): number {
+  return Math.round(usd * 100);
+}
 // The ladder step a seller condition of 3 to 6 is valued at, and its share of
 // the Near Mint value: TCGplayer's played-condition sales against Near Mint on
 // Japanese cards over $20 (operator, 2026-11-25). The backend names the step
@@ -519,6 +550,26 @@ export function parseMercariLeads(value: unknown): MercariLead[] {
     const unpricedReason = optionalString(row.unpriced_reason, "unpriced_reason");
     const sellerCondition = oneOf<MercariSellerConditionID>(SELLER_CONDITIONS, row.seller_condition_id, "seller condition", index);
     const ratedThreeToSix = sellerCondition !== "1" && sellerCondition !== "2";
+    const valueBasis = requiredString(row.value_basis, "value_basis");
+
+    // Another grader's slab (backend 000721, #3313), as its CHECKs hold it:
+    // the cap is both columns or neither, a PSA 9 or 8 price above zero, and
+    // the view returns it only on a crack basis; a crack row names no holder,
+    // withholds no multiple, and is priced on a raw lane with its cap or
+    // unpriced without one.
+    const crack = CRACK_VALUE_BASES.has(valueBasis);
+    const capGrade = optionalInteger(row.crack_cap_psa_grade, "crack_cap_psa_grade");
+    const capUsd = optionalNumber(row.crack_cap_usd, "crack_cap_usd");
+    if ((capGrade === null) !== (capUsd === null)
+      || (capGrade !== null && (!CRACK_CAP_GRADES.has(capGrade) || capUsd === null || capUsd <= 0))
+      || (!crack && capGrade !== null)) {
+      throw invalid("crack cap", index);
+    }
+    if (crack && (holderHint !== "holder_unknown" || withheld !== null
+      || (lane !== "unpriced" && !RAW_LANES.has(lane))
+      || (lane === "unpriced") !== (capGrade === null))) {
+      throw invalid("crack row", index);
+    }
 
     // The value rules. A raw lane carries a raw value; a PSA lane carries a
     // value at exactly the title's grade, or none when the grade is unread; an
@@ -527,17 +578,25 @@ export function parseMercariLeads(value: unknown): MercariLead[] {
     if (RAW_LANES.has(lane)) {
       if (holderHint !== "holder_unknown" || valueUsd === null || valueGrade !== 0
         || valueCondition === null || nmValue === null
-        || (valueCondition === "nm" && nmValue !== valueUsd)
         || (valueCondition !== "nm" && valueUsd > nmValue)) {
         throw invalid("raw value", index);
       }
-      // The seller's condition, as the operator set it on 2026-11-25 (#2905):
-      // a card rated 1-2 is valued Near Mint, and one rated 3-6 at its step of
-      // the ladder, each with a multiple, in every era.
-      const allowed = withheld === null && valueCondition === (!ratedThreeToSix
-        ? "nm"
-        : LADDER_STEP_BY_CONDITION[sellerCondition as "3" | "4" | "5" | "6"]);
-      if (!allowed) throw invalid("seller condition", index);
+      if (crack) {
+        // A cracked slab is sold as a raw Near Mint card whatever the seller
+        // rates the slab, at its raw Near Mint value capped at its PSA price.
+        if (valueCondition !== "nm" || capUsd === null || cents(valueUsd) !== cents(Math.min(nmValue, capUsd))) {
+          throw invalid("crack value", index);
+        }
+      } else {
+        if (valueCondition === "nm" && nmValue !== valueUsd) throw invalid("raw value", index);
+        // The seller's condition, as the operator set it on 2026-11-25
+        // (#2905): a card rated 1-2 is valued Near Mint, and one rated 3-6 at
+        // its step of the ladder, each with a multiple, in every era.
+        const allowed = withheld === null && valueCondition === (!ratedThreeToSix
+          ? "nm"
+          : LADDER_STEP_BY_CONDITION[sellerCondition as "3" | "4" | "5" | "6"]);
+        if (!allowed) throw invalid("seller condition", index);
+      }
     } else if (lane === "psa") {
       if (valueCondition !== null || nmValue !== null) throw invalid("PSA value", index);
       if (holderHint === "psa_unknown") {
@@ -573,8 +632,9 @@ export function parseMercariLeads(value: unknown): MercariLead[] {
     // A row kept below the raw bars only for its slab play (backend 000648)
     // is a priced raw fixed-price row, as the backend CHECK holds it.
     const keptFor = optionalString(row.kept_for, "kept_for");
+    // A crack row is never kept for a slab play (000721's crack_shape_check).
     if (keptFor !== null && (keptFor !== "slab_play" || auction || holderHint !== "holder_unknown"
-      || !RAW_LANES.has(lane) || valueUsd === null)) {
+      || !RAW_LANES.has(lane) || valueUsd === null || crack)) {
       throw invalid("kept for", index);
     }
     if (!auction) {
@@ -615,9 +675,15 @@ export function parseMercariLeads(value: unknown): MercariLead[] {
     // so its window is 30, 60 or 180 days and its count at least one, on a raw
     // lane at any of its value conditions.
     // Every other basis keeps the eBay rule's and Card Ladder's 60 or 180 days.
-    const tcgplayerBasis = row.value_basis === "tcgplayer_market_v0";
+    // A crack basis is its raw value's source, so crack_tcgplayer_market_v0
+    // is a TCGplayer basis; a priced crack row rests on a pool of 60 days or
+    // less (000721), never 180.
+    const tcgplayerBasis = TCGPLAYER_BASES.has(valueBasis);
     if (windowDays !== null && !(windowDays === 60 || windowDays === 180 || (tcgplayerBasis && windowDays === 30))) {
       throw invalid("value window", index);
+    }
+    if (crack && RAW_LANES.has(lane) && windowDays !== 30 && windowDays !== 60) {
+      throw invalid("crack window", index);
     }
     const sampleCount = requiredInteger(row.value_sample_count, "value_sample_count");
     if (sampleCount < 0) throw invalid("sample count", index);
@@ -752,6 +818,9 @@ export function parseMercariLeads(value: unknown): MercariLead[] {
       || (slabState !== null && (!SLAB_PLAY_STATES.has(slabState) || slabProfit === null || slabProfit <= 0))) {
       throw invalid("slab play", index);
     }
+    // Another grader's slab has no slab play: 000721's view joins no PSA 1-6
+    // floor to a crack row.
+    if (crack && (slabFloor !== null || slabState !== null)) throw invalid("slab play", index);
 
     return {
       external_item_id: externalItemId,
@@ -792,7 +861,7 @@ export function parseMercariLeads(value: unknown): MercariLead[] {
       value_condition: valueCondition as MercariValueCondition | null,
       nm_value_usd: nmValue,
       value_psa_grade: valueGrade,
-      value_basis: requiredString(row.value_basis, "value_basis"),
+      value_basis: valueBasis,
       value_as_of: valueAsOf,
       value_sample_count: sampleCount,
       value_window_days: windowDays,
@@ -857,6 +926,8 @@ export function parseMercariLeads(value: unknown): MercariLead[] {
       cross_check_ebay_sales: crossEbaySales,
       cross_check_tcgplayer_usd: crossTcgUsd,
       cross_check_tcgplayer_sales: crossTcgSales,
+      crack_cap_psa_grade: capGrade,
+      crack_cap_usd: capUsd,
       group: parseGroup(row, externalItemId, index),
     };
   });
@@ -1190,7 +1261,15 @@ const VALUE_BASIS_KEYS: Record<string, TranslationKey> = {
   ebay_rule_v0: "mercariLeads.valueBasis.ebay_rule_v0",
   cardladder_psa_v0: "mercariLeads.valueBasis.cardladder_psa_v0",
   tcgplayer_market_v0: "mercariLeads.valueBasis.tcgplayer_market_v0",
+  // A crack basis names its raw Near Mint value's source, which the cap line
+  // shows; the row's value is that value or its PSA cap, whichever is lower.
+  crack_ebay_rule_v0: "mercariLeads.valueBasis.crack_ebay_rule_v0",
+  crack_tcgplayer_market_v0: "mercariLeads.valueBasis.crack_tcgplayer_market_v0",
 };
+
+// Another grader's slab reads fuchsia, a colour no age, photo state, auction
+// or slab play uses, so it is never taken for a raw card or a PSA slab.
+const CRACK_CLASS = "border-fuchsia-500/50 bg-fuchsia-500/10 text-fuchsia-800 dark:text-fuchsia-200";
 
 const LADDER_STEP_KEYS: Record<MercariLadderStep, TranslationKey> = {
   nm_lp: "mercariLeads.ladder.nm_lp",
@@ -1335,6 +1414,14 @@ const UNPRICED_KEYS: Record<string, TranslationKey> = {
   no_cardladder_psa_at_grade_180d: "mercariLeads.unpricedReason.no_cardladder_psa_at_grade_180d",
   cardladder_comps_frozen: "mercariLeads.unpricedReason.cardladder_comps_frozen",
   card_unresolved: "mercariLeads.unpricedReason.card_unresolved",
+  // Why the crack check leaves another grader's slab unpriced (#3313), the
+  // first that applies in this order after a missing raw value.
+  crack_authentic_only: "mercariLeads.unpricedReason.crack_authentic_only",
+  crack_grade_unread: "mercariLeads.unpricedReason.crack_grade_unread",
+  crack_grade_under_7: "mercariLeads.unpricedReason.crack_grade_under_7",
+  crack_no_raw_pool_60d: "mercariLeads.unpricedReason.crack_no_raw_pool_60d",
+  crack_psa_cap_frozen: "mercariLeads.unpricedReason.crack_psa_cap_frozen",
+  crack_no_psa_cap: "mercariLeads.unpricedReason.crack_no_psa_cap",
 };
 
 // The listing's age decides whether a lead is still worth opening, because
@@ -1354,6 +1441,11 @@ function ageClass(hours: number): string {
 // only while it still describes the row's value: a priced raw row whose Near
 // Mint value is the lower of the two on a disagreement, and one of the
 // values present otherwise.
+// On a priced crack row (#3313) nm_value_usd is the raw Near Mint value the
+// cap was applied to, which is what the cross-check decided, so the same test
+// holds there and the card words a disagreement as the raw value's, not the
+// row's. An unpriced crack row carries its raw value only as screen
+// evidence, so like every unpriced row it shows no line.
 export type MercariCrossCheckNote =
   | { kind: "agree" | "disagree"; ebayUsd: number; ebaySales: number; tcgplayerUsd: number; tcgplayerSales: number }
   | { kind: "thin"; ebaySales: number; tcgplayerSales: number }
@@ -1843,11 +1935,15 @@ function LeadCard({
   });
 
   const cardLabel = `${lead.regional_name} (${lead.set_code}${isUnknown(lead.card_number) ? "" : ` ${lead.card_number}`})`;
-  const holderLabel = lead.holder_hint === "psa_unknown"
-    ? t("mercariLeads.psaGradeUnread")
-    : lead.title_psa_grade !== null
-      ? t("mercari.psaGrade", { grade: lead.title_psa_grade })
-      : t("mercari.raw");
+  // Another grader's slab, valued cracked (#3313), priced or unpriced.
+  const crack = isCrackLead(lead);
+  const holderLabel = crack
+    ? t("mercariLeads.crack.badge")
+    : lead.holder_hint === "psa_unknown"
+      ? t("mercariLeads.psaGradeUnread")
+      : lead.title_psa_grade !== null
+        ? t("mercari.psaGrade", { grade: lead.title_psa_grade })
+        : t("mercari.raw");
   const unpricedKey = UNPRICED_KEYS[lead.unpriced_reason ?? ""];
   const unpricedReason = unpricedKey
     ? t(unpricedKey, { grade: lead.title_psa_grade ?? "" })
@@ -1875,11 +1971,24 @@ function LeadCard({
         grade: lead.title_psa_grade ?? "",
       })
       : t(WITHHELD_KEYS[lead.multiple_withheld_reason]);
+  // A priced crack row's raw Near Mint value against the PSA price that caps
+  // it: the cap binds when it is at or under the raw value.
+  const crackCapText = crack && lead.nm_value_usd !== null && lead.crack_cap_usd !== null && lead.crack_cap_psa_grade !== null
+    ? t(cents(lead.crack_cap_usd) <= cents(lead.nm_value_usd) ? "mercariLeads.crack.capBound" : "mercariLeads.crack.capUnder", {
+      nm: formatUsd(lead.nm_value_usd),
+      basis,
+      grade: lead.crack_cap_psa_grade,
+      cap: formatUsd(lead.crack_cap_usd),
+    })
+    : null;
   const crossCheck = crossCheckNote(lead);
+  // On a crack row the cap may price it under the lower source, so a
+  // disagreement says the raw value took the lower, not the row.
+  const disagreeKey: TranslationKey = crack ? "mercariLeads.crack.crossCheckDisagree" : "mercariLeads.crossCheck.disagree";
   const crossCheckText = crossCheck === null
     ? null
     : crossCheck.kind === "agree" || crossCheck.kind === "disagree"
-      ? t(crossCheck.kind === "agree" ? "mercariLeads.crossCheck.agree" : "mercariLeads.crossCheck.disagree", {
+      ? t(crossCheck.kind === "agree" ? "mercariLeads.crossCheck.agree" : disagreeKey, {
         ebay: formatUsd(crossCheck.ebayUsd),
         ebaySales: crossCheck.ebaySales,
         tcgplayer: formatUsd(crossCheck.tcgplayerUsd),
@@ -1941,10 +2050,30 @@ function LeadCard({
     source: screenSource,
     date: lead.screen_evidence_as_of === null ? t("mercari.unknownTime") : unbroken(formatDate(lead.screen_evidence_as_of, language)),
   };
+  // An unpriced crack row is screened against the crack bars (#3313): one
+  // with a raw value at that value, or at its Card Ladder PSA price when that
+  // is lower, never at a multiple of a price on file, because the rule can
+  // never value it higher; one with none at the usual multiple of its best
+  // price on file. The crack wording applies only on a crack basis.
+  const crackScreen: "raw" | "capped" | "none" | null = !crack
+    ? null
+    : lead.screen_evidence_source === CRACK_SCREEN_SOURCE
+      ? "raw"
+      : lead.screen_evidence_source === CRACK_CAPPED_SCREEN_SOURCE ? "capped" : "none";
+  const neverClearsKey: TranslationKey = crackScreen === "raw"
+    ? "mercariLeads.crack.screenNeverClears"
+    : crackScreen === "capped"
+      ? "mercariLeads.crack.screenNeverClearsCapped"
+      : crackScreen === "none" ? "mercariLeads.crack.screenNeverClearsNoRaw" : "mercariLeads.screen.neverClearsNote";
+  const mayClearKey: TranslationKey = crackScreen === "raw"
+    ? "mercariLeads.crack.screenMayClear"
+    : crackScreen === "capped"
+      ? "mercariLeads.crack.screenMayClearCapped"
+      : crackScreen === "none" ? "mercariLeads.crack.screenMayClearNoRaw" : "mercariLeads.screen.mayClearNote";
   const screenNote = lead.screen_result === "never_clears"
-    ? t("mercariLeads.screen.neverClearsNote", screenParams)
+    ? t(neverClearsKey, screenParams)
     : lead.screen_result === "may_clear"
-      ? t("mercariLeads.screen.mayClearNote", screenParams)
+      ? t(mayClearKey, screenParams)
       : lead.screen_result === "no_evidence"
         ? t("mercariLeads.screen.noEvidenceNote")
         : null;
@@ -1990,7 +2119,18 @@ function LeadCard({
               {t("mercariLeads.photoIdentity.badge")}
             </Badge>
           )}
-          <Badge variant="outline">{holderLabel}</Badge>
+          {crack ? (
+            <Badge
+              variant="outline"
+              className={CRACK_CLASS}
+              title={t("mercariLeads.crack.hint")}
+              data-testid="mercari-lead-crack"
+            >
+              {holderLabel}
+            </Badge>
+          ) : (
+            <Badge variant="outline">{holderLabel}</Badge>
+          )}
           {lead.slab_play_state !== null && (
             <Badge
               variant="outline"
@@ -2048,7 +2188,9 @@ function LeadCard({
                   <span className="text-2xl font-semibold tabular-nums" data-testid="mercari-lead-max-bid">
                     {formatJpy(maxBid)}
                   </span>
-                  <span className="text-xs text-muted-foreground">{t("mercariLeads.auction.maxBidHint")}</span>
+                  <span className="text-xs text-muted-foreground" data-testid="mercari-lead-max-bid-hint">
+                    {t(crack ? "mercariLeads.crack.maxBidHint" : "mercariLeads.auction.maxBidHint")}
+                  </span>
                 </div>
               ) : lead.lane === "unpriced" ? (
                 <p className="text-sm">
@@ -2080,16 +2222,23 @@ function LeadCard({
               </p>
             </div>
           ) : lead.multiple !== null ? (
-            <div className="flex flex-wrap items-baseline gap-x-2">
-              <span className={`text-2xl font-semibold tabular-nums ${lead.multiple >= 2 ? "text-emerald-700 dark:text-emerald-300" : ""}`}>
-                {multipleText(lead.multiple)}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {ladderStep !== null
-                  ? t("mercariLeads.multipleHintLadder", { tier: ladderTier })
-                  : t("mercariLeads.multipleHint")}
-              </span>
-            </div>
+            <>
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <span className={`text-2xl font-semibold tabular-nums ${lead.multiple >= 2 ? "text-emerald-700 dark:text-emerald-300" : ""}`}>
+                  {multipleText(lead.multiple)}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {ladderStep !== null
+                    ? t("mercariLeads.multipleHintLadder", { tier: ladderTier })
+                    : t("mercariLeads.multipleHint")}
+                </span>
+              </div>
+              {crack && (
+                <p className="mt-1 text-xs text-muted-foreground" data-testid="mercari-lead-crack-bars">
+                  {t("mercariLeads.crack.bars")}
+                </p>
+              )}
+            </>
           ) : withheldText !== null ? (
             <p className="text-sm">{withheldText}</p>
           ) : lead.kept_for !== null && lead.net_value_usd !== null ? (
@@ -2104,10 +2253,15 @@ function LeadCard({
           )}
           {lead.lane === "unpriced" && lead.other_listings > 0 && (
             <p className="mt-1 text-sm">
-              <span className="font-medium">{t("mercariLeads.otherListings", { count: lead.other_listings })}</span>
+              <span className="font-medium">
+                {t(lead.other_listings === 1 ? "mercariLeads.otherListingsOne" : "mercariLeads.otherListings", { count: lead.other_listings })}
+              </span>
               <span className="text-muted-foreground">
                 {" · "}
-                {t(auction ? "mercariLeads.auction.otherListingsHint" : "mercariLeads.otherListingsHint")}
+                {/* A crack row stands for the slabs of its card unpriced for the same reason, whatever the seller's condition. */}
+                {t(crack
+                  ? auction ? "mercariLeads.crack.auctionOtherListingsHint" : "mercariLeads.crack.otherListingsHint"
+                  : auction ? "mercariLeads.auction.otherListingsHint" : "mercariLeads.otherListingsHint")}
               </span>
             </p>
           )}
@@ -2212,11 +2366,17 @@ function LeadCard({
               <dt className="text-muted-foreground">{t("mercariLeads.value")}</dt>
               {lead.value_usd !== null ? (
                 <>
-                  <dd>
+                  <dd data-testid="mercari-lead-value-line">
                     <span className="font-medium">{formatUsd(lead.value_usd)}</span>
                     {" · "}
-                    {t("mercariLeads.valueLine", { basis, holder: valueHolder })}
+                    {/* A crack row's value is its raw value or its PSA cap, so the line names the sale, and the cap line beneath names both. */}
+                    {crack ? t("mercariLeads.crack.value") : t("mercariLeads.valueLine", { basis, holder: valueHolder })}
                   </dd>
+                  {crackCapText !== null && (
+                    <dd className="text-pretty text-xs text-muted-foreground" data-testid="mercari-lead-crack-cap">
+                      {crackCapText}
+                    </dd>
+                  )}
                   {belowNearMint && lead.nm_value_usd !== null && (
                     <dd className="text-xs text-muted-foreground" data-testid="mercari-lead-nm-value">
                       {t("mercariLeads.nmValue", { value: formatUsd(lead.nm_value_usd) })}
@@ -2236,7 +2396,7 @@ function LeadCard({
                   </dd>
                   {crossCheck !== null && (
                     <dd
-                      className={`text-xs ${crossCheck.kind === "disagree" ? `font-medium ${STALE_VALUE_CLASS}` : "text-muted-foreground"}`}
+                      className={`text-pretty text-xs ${crossCheck.kind === "disagree" ? `font-medium ${STALE_VALUE_CLASS}` : "text-muted-foreground"}`}
                       data-testid="mercari-lead-cross-check"
                       data-cross-check={crossCheck.kind}
                     >
@@ -2469,6 +2629,8 @@ export default function MercariLeadsView({
         return t("mercariLeads.ageDays", { days: Math.floor(hours / 24) });
       })(),
     };
+  // The screen's multiplier, as the page's rows record it.
+  const screenMultiplier = leads.find((lead) => lead.screen_multiplier !== null)?.screen_multiplier ?? 2;
 
   return (
     <section className="mx-auto w-full max-w-6xl min-w-0 space-y-4" aria-labelledby="mercari-leads-title">
@@ -2522,7 +2684,7 @@ export default function MercariLeadsView({
           {t(LANE_HINT_KEYS[filters.lane])}
           {filters.format === "fixed_price" && filters.lane === "unpriced" && sort === "newest" ? ` ${t("mercariLeads.sortUnpricedNote")}` : ""}
           {filters.lane === "unpriced"
-            ? ` ${t("mercariLeads.screenHint", { multiplier: leads.find((lead) => lead.screen_multiplier !== null)?.screen_multiplier ?? 2 })}`
+            ? ` ${t("mercariLeads.screenHint", { multiplier: screenMultiplier })} ${t("mercariLeads.crack.screenHint", { multiplier: screenMultiplier })}`
             : ""}
         </p>
         <p className="text-xs text-muted-foreground" data-testid="mercari-defaults-hint">

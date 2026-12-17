@@ -8,6 +8,7 @@ import MercariLeadsView, {
   DEFAULT_LEAD_FILTERS,
   MercariLeadsRequestError,
   crossCheckNote,
+  isCrackLead,
   parseMercariLeads,
   setAge,
   slabGradeText,
@@ -122,6 +123,8 @@ const RAW: MercariLead = {
   cross_check_ebay_sales: null,
   cross_check_tcgplayer_usd: null,
   cross_check_tcgplayer_sales: null,
+  crack_cap_psa_grade: null,
+  crack_cap_usd: null,
   group: null,
 };
 
@@ -2163,5 +2166,524 @@ describe("MercariLeadsView source cross-check (#3284)", () => {
     expect(within(await onlyCard()).getByTestId("mercari-lead-cross-check").textContent).toBe(
       "情報源が不一致：eBay $120.00（成約 7 件）に対し TCGplayer $200.00（販売 3 枚）、美品の価値、過去90日。低い方で評価",
     );
+  });
+});
+
+describe("MercariLeadsView other graders' slabs, priced cracked (#3313)", () => {
+  // Another grader's slab valued as if cracked out and sold raw at Near Mint
+  // (backend 000721): the ARS9 Hiroshima Pikachu shape of the design's replay,
+  // raw Near Mint $128.96 from the eBay rule on 60 days, capped at its Card
+  // Ladder PSA 9 price of $71.25, here at an ask that clears the crack bars.
+  // The seller rates the slab 3, which a cracked card ignores: it is sold as
+  // Near Mint.
+  const CAPPED: MercariLead = {
+    ...RAW,
+    external_item_id: "m42431435569",
+    canonical_url: "https://jp.mercari.com/item/m42431435569",
+    sanitized_title: "【ARS9】ポケモンカード 広島のピカチュウ プロモ",
+    seller_condition_id: "3",
+    ask_jpy: 4500,
+    landed_ask_usd: 29.7,
+    value_basis: "crack_ebay_rule_v0",
+    value_usd: 71.25,
+    value_condition: "nm",
+    nm_value_usd: 128.96,
+    value_sample_count: 9,
+    value_window_days: 60,
+    selling_cost_usd: 18.35,
+    net_value_usd: 52.9,
+    multiple: 1.781,
+    crack_cap_psa_grade: 9,
+    crack_cap_usd: 71.25,
+  };
+  // Raw Near Mint $54.00 from TCGplayer on 30 days, under its PSA 9 price.
+  const UNDER: MercariLead = {
+    ...CAPPED,
+    ...OTHER_ID,
+    sanitized_title: "BGS9.5 ピカチュウ プロモ",
+    seller_condition_id: "1",
+    ask_jpy: 2400,
+    landed_ask_usd: 15.84,
+    value_basis: "crack_tcgplayer_market_v0",
+    value_usd: 54,
+    nm_value_usd: 54,
+    value_sample_count: 6,
+    value_window_days: 30,
+    selling_cost_usd: 15.65,
+    net_value_usd: 38.35,
+    multiple: 2.421,
+    crack_cap_psa_grade: 9,
+    crack_cap_usd: 58.99,
+  };
+  // An unpriced crack row, as the publisher writes every one: no value, a
+  // 180-day window and no sale, the crack eBay basis and no cap. Its card has
+  // no Card Ladder price under its raw value, so it is screened at that value
+  // (illustrative: the replay's 180-day rows with a raw screen never clear).
+  const UNPRICED_CRACK: MercariLead = {
+    ...UNPRICED,
+    external_item_id: "m50000000021",
+    source_item_type: "mercari",
+    canonical_url: "https://jp.mercari.com/item/m50000000021",
+    sanitized_title: "【ARS10】ミュウex SAR",
+    ask_jpy: 55000,
+    landed_ask_usd: 363,
+    value_basis: "crack_ebay_rule_v0",
+    value_sample_count: 0,
+    value_window_days: 180,
+    unpriced_reason: "crack_no_raw_pool_60d",
+    other_listings: 0,
+    screen_result: "may_clear",
+    screen_evidence_usd: 532.93,
+    screen_evidence_source: "crack_raw_nm",
+    screen_evidence_as_of: "2026-10-20",
+  };
+  const NEVER_CRACK: MercariLead = {
+    ...UNPRICED_CRACK,
+    external_item_id: "m62614818733",
+    canonical_url: "https://jp.mercari.com/item/m62614818733",
+    sanitized_title: "ARS10 ゲンガー 30th",
+    ask_jpy: 3000,
+    landed_ask_usd: 19.8,
+    unpriced_reason: "crack_no_psa_cap",
+    other_listings: 2,
+    screen_result: "never_clears",
+    screen_evidence_usd: 32.96,
+  };
+  const CRACK_AUCTION: MercariLead = {
+    ...CAPPED,
+    ...OTHER_ID,
+    lane: "modern_raw",
+    ask_jpy: 900,
+    landed_ask_usd: 5.94,
+    multiple: null,
+    observed_age_hours: 2,
+    listing_format: "auction",
+    auction_bid_count: 2,
+    auction_ends_at: "2026-10-28T08:15:00+00:00",
+    auction_last_seen_at: "2026-10-28T01:15:00+00:00",
+    auction_max_bid_jpy: 5400,
+    auction_bid_within_max: true,
+    auction_ended: false,
+  };
+
+  it("badges another grader's slab, priced cracked and capped at its PSA 9 price, held to the crack bars", async () => {
+    view(vi.fn(async () => page([CAPPED])));
+    const card = await onlyCard();
+    const scope = within(card);
+
+    const badge = scope.getByTestId("mercari-lead-crack");
+    expect(badge.textContent).toBe("Other grader's slab");
+    expect(badge.className).toContain("fuchsia");
+    expect(badge.getAttribute("title")).toContain("valued as if cracked out and sold raw at Near Mint");
+    // Never a Raw or PSA holder, a slab play or a ladder step.
+    expect(scope.queryByText("Raw")).toBeNull();
+    expect(card.textContent).not.toMatch(/PSA 9 ·|PSA 10/);
+    expect(scope.queryByTestId("mercari-lead-slab-badge")).toBeNull();
+    expect(scope.queryByTestId("mercari-lead-nm-value")).toBeNull();
+
+    expect(scope.getByTestId("mercari-lead-value-line").textContent).toBe("$71.25 · Cracked, sold as raw Near Mint");
+    expect(scope.getByTestId("mercari-lead-crack-cap").textContent)
+      .toBe("Raw Near Mint $128.96 (Provisional eBay value), capped at its PSA\u00a09\u00a0price\u00a0$71.25");
+    // The evidence is the raw value's own pool.
+    expect(scope.getByTestId("mercari-lead-evidence").textContent).toBe("9 sales in the last 60 days, newest Oct 28, 2026");
+    expect(scope.getByTestId("mercari-lead-multiple").textContent).toContain("1.78x");
+    expect(scope.getByTestId("mercari-lead-crack-bars").textContent)
+      .toBe("Held to a cracked slab's bars: 1.15x and $20 of profit, not 1.0x and $10");
+    expect(card.textContent).toContain("Net $52.90 after $18.35 of eBay fees and postage");
+  });
+
+  it("says when the raw value is under its PSA price, from TCGplayer on 30 days", async () => {
+    view(vi.fn(async () => page([UNDER])));
+    const scope = within(await onlyCard());
+    expect(scope.getByTestId("mercari-lead-value-line").textContent).toBe("$54.00 · Cracked, sold as raw Near Mint");
+    expect(scope.getByTestId("mercari-lead-crack-cap").textContent)
+      .toBe("Raw Near Mint $54.00 (TCGplayer market), under its PSA\u00a09\u00a0price\u00a0$58.99");
+    expect(scope.getByTestId("mercari-lead-evidence").textContent).toBe("6 sales in the last 30 days, newest Oct 28, 2026");
+  });
+
+  it("names a PSA 8 cap, and calls a cap equal to the raw value the cap", async () => {
+    view(vi.fn(async () => page([
+      { ...CAPPED, value_usd: 60, crack_cap_psa_grade: 8, crack_cap_usd: 60 },
+      { ...UNDER, ...{ external_item_id: "m77777777777", canonical_url: "https://jp.mercari.com/item/m77777777777" }, crack_cap_usd: 54 },
+    ])));
+    const caps = await screen.findAllByTestId("mercari-lead-crack-cap");
+    expect(caps[0].textContent).toBe("Raw Near Mint $128.96 (Provisional eBay value), capped at its PSA\u00a08\u00a0price\u00a0$60.00");
+    expect(caps[1].textContent).toBe("Raw Near Mint $54.00 (TCGplayer market), capped at its PSA\u00a09\u00a0price\u00a0$54.00");
+  });
+
+  it("leads a crack auction with the highest bid that clears the crack bars", async () => {
+    view(vi.fn(async () => page([CRACK_AUCTION])));
+    const scope = within(await onlyCard());
+    expect(scope.getByTestId("mercari-lead-crack").textContent).toBe("Other grader's slab");
+    expect(scope.getByTestId("mercari-lead-max-bid").textContent).toBe("¥5,400");
+    expect(scope.getByTestId("mercari-lead-max-bid-hint").textContent)
+      .toBe("max bid: the highest that still clears a cracked slab's 1.15x and $20 of profit");
+    expect(scope.getByTestId("mercari-lead-auction-summary").textContent).not.toContain("1.0x and $10");
+    expect(scope.queryByTestId("mercari-lead-crack-bars")).toBeNull();
+  });
+
+  it("badges an unpriced crack row and screens it at its raw Near Mint value, never at 2x", async () => {
+    view(vi.fn(async () => page([UNPRICED_CRACK, NEVER_CRACK])));
+    const [mayClear, never] = await screen.findAllByTestId("mercari-lead-card");
+
+    for (const card of [mayClear, never]) {
+      expect(within(card).getByTestId("mercari-lead-crack").textContent).toBe("Other grader's slab");
+      expect(within(card).getByText("No value yet")).toBeTruthy();
+      expect(within(card).queryByTestId("mercari-lead-crack-cap")).toBeNull();
+      expect(within(card).queryByTestId("mercari-lead-crack-bars")).toBeNull();
+      expect(within(card).getByTestId("mercari-lead-screen-note").textContent).not.toMatch(/2x|best price on file/);
+    }
+    expect(within(mayClear).getByTestId("mercari-lead-multiple").textContent).toContain(
+      "Unpriced: its raw value rests on 180 days of sales, and a cracked slab is valued only on 60 days or less",
+    );
+    expect(within(mayClear).getByTestId("mercari-lead-screen-note").textContent).toBe(
+      "At its raw Near Mint value ($532.93, Oct 20, 2026), the most a cracked slab is valued at, this listing would clear 1.15x and $20 of profit.",
+    );
+    expect(within(mayClear).queryByTestId("mercari-lead-screened")).toBeNull();
+
+    expect(within(never).getByTestId("mercari-lead-screened").textContent).toBe("Can't be a deal");
+    expect(within(never).getByTestId("mercari-lead-screen-note").textContent).toBe(
+      "Even at its raw Near Mint value ($32.96, Oct 20, 2026), the most a cracked slab is valued at, this listing could not clear 1.15x and $20 of profit at its ask.",
+    );
+    // It stands for the slabs of its card unpriced for the same reason.
+    expect(within(never).getByTestId("mercari-lead-multiple").textContent).toContain(
+      "+2 other listings · this is the cheapest still on sale among this card's other-grader slabs unpriced for the same reason",
+    );
+  });
+
+  // The replay's two unpriced crack rows whose Card Ladder PSA 9 price is under
+  // their raw value (backend crack_capped_nm): the Lillie's Clefairy ex, $532.93
+  // raw on 180 days against PSA 9 at $201.60, which at the cap cannot clear a
+  // landed $307.67; and the Pikachu ex promo auction titled only "ARS鑑定",
+  // $195.87 raw against PSA 9 at $96, which still clears at a low bid. The
+  // screen is dated as the cap's newest Card Ladder sale.
+  const CAPPED_NEVER: MercariLead = {
+    ...UNPRICED_CRACK,
+    external_item_id: "m93686431108",
+    canonical_url: "https://jp.mercari.com/item/m93686431108",
+    sanitized_title: "ARS10 リーリエのピッピex MEGA スタートデッキ100",
+    ask_jpy: 49800,
+    landed_ask_usd: 307.67,
+    screen_result: "never_clears",
+    screen_evidence_usd: 201.6,
+    screen_evidence_source: "crack_capped_nm",
+    screen_evidence_as_of: "2026-12-02",
+  };
+  const CAPPED_MAY: MercariLead = {
+    ...UNPRICED_CRACK,
+    external_item_id: "m82971778821",
+    canonical_url: "https://jp.mercari.com/item/m82971778821",
+    sanitized_title: "ピカチュウex プロモ 132/M-P ARS鑑定",
+    ask_jpy: 1500,
+    landed_ask_usd: 9.27,
+    unpriced_reason: "crack_grade_unread",
+    screen_result: "may_clear",
+    screen_evidence_usd: 96,
+    screen_evidence_source: "crack_capped_nm",
+    screen_evidence_as_of: "2026-12-13",
+  };
+
+  it("screens an unpriced crack row at its Card Ladder PSA price when that is under its raw value", async () => {
+    view(vi.fn(async () => page([CAPPED_MAY, CAPPED_NEVER])));
+    const [mayClear, never] = await screen.findAllByTestId("mercari-lead-card");
+    for (const card of [mayClear, never]) {
+      expect(within(card).getByTestId("mercari-lead-crack").textContent).toBe("Other grader's slab");
+      expect(within(card).queryByTestId("mercari-lead-crack-cap")).toBeNull();
+      // The row carries no cap grade, so the note names none.
+      expect(within(card).getByTestId("mercari-lead-screen-note").textContent).not.toMatch(/2x|best price on file|PSA \d|PSA\u00a0\d/);
+    }
+    expect(within(mayClear).getByTestId("mercari-lead-screen-note").textContent).toBe(
+      "At its raw Near Mint value capped at its Card Ladder PSA price ($96.00, Dec\u00a013,\u00a02026), the most a cracked slab is valued at, this listing would clear 1.15x and $20 of profit.",
+    );
+    expect(within(mayClear).queryByTestId("mercari-lead-screened")).toBeNull();
+    expect(within(never).getByTestId("mercari-lead-screened").textContent).toBe("Can't be a deal");
+    expect(within(never).getByTestId("mercari-lead-screen-note").textContent).toBe(
+      "Even at its raw Near Mint value capped at its Card Ladder PSA price ($201.60, Dec\u00a02,\u00a02026), the most a cracked slab is valued at, this listing could not clear 1.15x and $20 of profit at its ask.",
+    );
+  });
+
+  it("screens an unpriced crack row at its Card Ladder PSA price, in Japanese", async () => {
+    localStorage.setItem("language", "ja");
+    view(vi.fn(async () => page([CAPPED_MAY, CAPPED_NEVER])));
+    const [mayClear, never] = await screen.findAllByTestId("mercari-lead-card");
+    expect(within(mayClear).getByTestId("mercari-lead-screen-note").textContent).toBe(
+      "素のカードの美品の価値は Card Ladder の PSA の価格（$96.00、2026年12月13日）で頭打ちになり、これがケースから出した場合の評価の上限です。この価格で評価すれば、1.15倍と利益20ドルを満たします。",
+    );
+    expect(within(never).getByTestId("mercari-lead-screen-note").textContent).toBe(
+      "素のカードの美品の価値は Card Ladder の PSA の価格（$201.60、2026年12月2日）で頭打ちになり、これがケースから出した場合の評価の上限です。この価格で評価しても、出品価格で1.15倍と利益20ドルに届きません。",
+    );
+  });
+
+  it("names each of the six crack reasons", async () => {
+    const reasons = [
+      ["crack_authentic_only", "the slab is graded authentic only, with no grade to value it at"],
+      ["crack_grade_unread", "the title names another grader's slab but no grade that can be read"],
+      ["crack_grade_under_7", "graded under 7, and only 7 or over is valued as raw Near Mint"],
+      ["crack_no_raw_pool_60d", "its raw value rests on 180 days of sales, and a cracked slab is valued only on 60 days or less"],
+      ["crack_psa_cap_frozen", "Card Ladder stopped updating this card's sales, so no PSA price caps it"],
+      ["crack_no_psa_cap", "no Card Ladder PSA 9 or PSA 8 price on 3 or more sales to cap it"],
+    ] as const;
+    for (const [reason, text] of reasons) {
+      const { unmount } = view(vi.fn(async () => page([{ ...UNPRICED_CRACK, unpriced_reason: reason }])));
+      expect(within(await onlyCard()).getByTestId("mercari-lead-multiple").textContent).toContain(`Unpriced: ${text}`);
+      unmount();
+    }
+  });
+
+  // A crack row with no raw value: the backend screens it as any unpriced row,
+  // at 2x its best price on file, but against the crack bars (barsFor), so
+  // 2x $25.00 at a landed $20.00 clears 1.0x and $10 and is still hidden.
+  const NO_RAW_CRACK: MercariLead = {
+    ...UNPRICED_CRACK,
+    ask_jpy: 3030,
+    landed_ask_usd: 20,
+    unpriced_reason: "no_raw_comps_180d",
+    screen_result: "never_clears",
+    screen_evidence_usd: 25,
+    screen_evidence_source: "tcgplayer",
+  };
+
+  it("keeps the ordinary screen and the eBay rule's reason on a crack row with no raw value, at the crack bars", async () => {
+    view(vi.fn(async () => page([{
+      ...UNPRICED_CRACK,
+      unpriced_reason: "thin_raw_comps_180d",
+      value_sample_count: 2,
+      screen_evidence_source: "snkrdunk",
+      screen_evidence_usd: 80,
+    }])));
+    const scope = within(await onlyCard());
+    expect(scope.getByTestId("mercari-lead-crack").textContent).toBe("Other grader's slab");
+    expect(scope.getByTestId("mercari-lead-multiple").textContent).toContain(
+      "Unpriced: fewer than 3 raw eBay sales in the last 180 days (2 found)",
+    );
+    expect(scope.getByTestId("mercari-lead-screen-note").textContent).toBe(
+      "Best price on file: $80.00 (SNKRDUNK, Oct\u00a020,\u00a02026). It could clear a cracked slab's 1.15x and $20 of profit once its card has a raw value.",
+    );
+  });
+
+  it("names the crack bars, not the feed's, when a crack row with no raw value never clears", async () => {
+    view(vi.fn(async () => page([NO_RAW_CRACK])));
+    const scope = within(await onlyCard());
+    expect(scope.getByTestId("mercari-lead-screened").textContent).toBe("Can't be a deal");
+    const note = scope.getByTestId("mercari-lead-screen-note").textContent;
+    expect(note).toBe(
+      "Even at 2x its best price on file ($25.00, TCGplayer, Oct\u00a020,\u00a02026), this listing could not clear a cracked slab's 1.15x and $20 of profit at its ask.",
+    );
+    expect(note).not.toContain("1.0x and $10");
+  });
+
+  it("names the crack bars when a crack row with no raw value never clears, in Japanese", async () => {
+    localStorage.setItem("language", "ja");
+    view(vi.fn(async () => page([NO_RAW_CRACK])));
+    const note = within(await onlyCard()).getByTestId("mercari-lead-screen-note").textContent;
+    expect(note).toBe(
+      "記録にある最高値（$25.00、TCGplayer、2026年10月20日）の2倍で評価しても、出品価格でケースから出す鑑定品の条件、1.15倍と利益20ドルに届きません。",
+    );
+    expect(note).not.toContain("1.0倍と利益10ドル");
+  });
+
+  it("words a crack_raw_nm or crack_capped_nm screen as a crack note only on a crack row", async () => {
+    for (const source of ["crack_raw_nm", "crack_capped_nm"]) {
+      const { unmount } = view(vi.fn(async () => page([{
+        ...UNPRICED,
+        screen_result: "never_clears",
+        screen_evidence_usd: 25,
+        screen_evidence_source: source,
+        screen_evidence_as_of: "2026-10-20",
+      }])));
+      const note = within(await onlyCard()).getByTestId("mercari-lead-screen-note").textContent;
+      expect(note).toContain("could not clear 1.0x and $10 of profit");
+      expect(note).not.toContain("raw Near Mint value");
+      unmount();
+    }
+  });
+
+  it("words the unpriced crack auction's group by its reason", async () => {
+    view(vi.fn(async () => page([{
+      ...UNPRICED_CRACK,
+      listing_format: "auction",
+      ask_jpy: 1500,
+      unpriced_reason: "crack_grade_unread",
+      other_listings: 1,
+      auction_bid_count: 0,
+      auction_ends_at: null,
+      auction_last_seen_at: UNPRICED_CRACK.observed_at,
+      auction_max_bid_jpy: null,
+      auction_bid_within_max: null,
+      auction_ended: false,
+    }])));
+    const card = await onlyCard();
+    expect(within(card).getByTestId("mercari-lead-auction-summary").textContent).toContain(
+      "Unpriced: the title names another grader's slab but no grade that can be read",
+    );
+    expect(card.textContent).toContain(
+      "+1 other listing · this has the lowest current bid among the auctions of this card's other-grader slabs unpriced for the same reason",
+    );
+  });
+
+  it("says on the unpriced lane that another grader's slab is screened against the crack bars", async () => {
+    view(vi.fn(async (filters: MercariLeadFilters) => page(filters.lane === "unpriced" ? [UNPRICED_CRACK] : [])));
+    expect(await screen.findByText("No leads in this lane")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Unpriced" }));
+    await onlyCard();
+    expect(screen.getByTestId("mercari-lane-hint").textContent).toContain(
+      "it could not clear 1.0x and $10 of profit at its ask. Another grader's slab is screened against 1.15x and $20 of profit instead: when it has a raw Near Mint value, at that value, capped at its Card Ladder PSA price if the card has one; otherwise at 2x its best price.",
+    );
+  });
+
+  it("shows the cross-check of the raw value on a priced crack row, worded for the raw value", async () => {
+    const disagree = {
+      value_cross_check: "disagree", cross_check_ebay_usd: 128.96, cross_check_ebay_sales: 7,
+      cross_check_tcgplayer_usd: 190, cross_check_tcgplayer_sales: 4,
+    } as const;
+    view(vi.fn(async () => page([
+      { ...CAPPED, ...disagree },
+      { ...UNDER, value_cross_check: "not_checked", cross_check_tcgplayer_usd: 54 },
+    ])));
+    const [capped, under] = await screen.findAllByTestId("mercari-lead-cross-check");
+    // The cap prices the row under the lower source, so the line says the raw
+    // value took the lower, never that the row did.
+    expect(capped.textContent).toBe(
+      "Sources disagree: eBay $128.96 (7 sales) against TCGplayer $190.00 (4 sold) at Near Mint, over 90 days; the raw value is the lower",
+    );
+    expect(capped.getAttribute("data-cross-check")).toBe("disagree");
+    expect(under.textContent).toBe("Not cross-checked: only TCGplayer prices this card");
+    expect(crossCheckNote({ ...CAPPED, ...disagree })?.kind).toBe("disagree");
+    // A cross-check left on an unpriced crack row shows nothing, as on any unpriced row.
+    expect(crossCheckNote({ ...UNPRICED_CRACK, ...disagree })).toBeNull();
+  });
+
+  it("words a cracked slab in Japanese", async () => {
+    localStorage.setItem("language", "ja");
+    view(vi.fn(async () => page([CAPPED, NEVER_CRACK])));
+    const [priced, unpriced] = await screen.findAllByTestId("mercari-lead-card");
+    expect(within(priced).getByTestId("mercari-lead-crack").textContent).toBe("PSA 以外の鑑定品");
+    expect(within(priced).getByTestId("mercari-lead-value-line").textContent).toBe("$71.25 · ケースから出し、素のカードの美品として売る想定");
+    expect(within(priced).getByTestId("mercari-lead-crack-cap").textContent)
+      .toBe("素のカードの美品 $128.96（eBay による暫定の価値）、上限は PSA\u00a09\u00a0の価格\u00a0$71.25");
+    expect(within(priced).getByTestId("mercari-lead-crack-bars").textContent)
+      .toBe("ケースから出す鑑定品の条件：1.15倍と利益20ドル（通常は1.0倍と利益10ドル）");
+    expect(within(unpriced).getByTestId("mercari-lead-multiple").textContent)
+      .toContain("価値なし: 上限にする Card Ladder の PSA 9 または PSA 8 の価格（成約3件以上）がありません");
+    expect(within(unpriced).getByTestId("mercari-lead-screen-note").textContent).toBe(
+      "素のカードの美品の価値（$32.96、2026年10月20日）が、ケースから出した場合の評価の上限です。この価値で評価しても、出品価格で1.15倍と利益20ドルに届きません。",
+    );
+  });
+
+  it("words the cap under its PSA price, the may-clear note and all six reasons in Japanese", async () => {
+    localStorage.setItem("language", "ja");
+    const { unmount } = view(vi.fn(async () => page([UNDER, UNPRICED_CRACK])));
+    const [under, mayClear] = await screen.findAllByTestId("mercari-lead-card");
+    expect(within(under).getByTestId("mercari-lead-crack-cap").textContent)
+      .toBe("素のカードの美品 $54.00（TCGplayer のマーケット価格）、PSA\u00a09\u00a0の価格\u00a0$58.99 を下回る");
+    expect(within(mayClear).getByTestId("mercari-lead-screen-note").textContent).toBe(
+      "素のカードの美品の価値（$532.93、2026年10月20日）が、ケースから出した場合の評価の上限です。この価値で評価すれば、1.15倍と利益20ドルを満たします。",
+    );
+    unmount();
+    const reasons = [
+      ["crack_authentic_only", "鑑定は本物の証明のみで、評価できるグレードがありません"],
+      ["crack_grade_unread", "PSA 以外の鑑定品ですが、タイトルからグレードを読み取れません"],
+      ["crack_grade_under_7", "グレードが7未満です。素のカードの美品として評価するのは7以上のみです"],
+      ["crack_no_raw_pool_60d", "素のカードの価値が過去180日の成約に基づいています。ケースから出す鑑定品は60日以内の成約でのみ評価します"],
+      ["crack_psa_cap_frozen", "Card Ladder がこのカードの成約を更新しなくなったため、上限にする PSA の価格がありません"],
+      ["crack_no_psa_cap", "上限にする Card Ladder の PSA 9 または PSA 8 の価格（成約3件以上）がありません"],
+    ] as const;
+    for (const [reason, text] of reasons) {
+      const rendered = view(vi.fn(async () => page([{ ...UNPRICED_CRACK, unpriced_reason: reason }])));
+      expect(within(await onlyCard()).getByTestId("mercari-lead-multiple").textContent).toContain(`価値なし: ${text}`);
+      rendered.unmount();
+    }
+  });
+
+  it("marks a crack row by its basis alone", () => {
+    expect(isCrackLead(CAPPED)).toBe(true);
+    expect(isCrackLead(UNDER)).toBe(true);
+    expect(isCrackLead(UNPRICED_CRACK)).toBe(true);
+    expect(isCrackLead(RAW)).toBe(false);
+    expect(isCrackLead({ value_basis: "tcgplayer_market_v0" })).toBe(false);
+  });
+
+  it("accepts every crack shape 000721's CHECKs allow", () => {
+    const parsed = parseMercariLeads([
+      CAPPED,
+      UNDER,
+      UNPRICED_CRACK,
+      NEVER_CRACK,
+      CRACK_AUCTION,
+      // A PSA 8 cap, on 60 days.
+      { ...CAPPED, value_usd: 60, crack_cap_psa_grade: 8, crack_cap_usd: 60 },
+      // Every seller condition is sold as Near Mint.
+      ...(["1", "2", "4", "5", "6"] as const).map((condition) => ({ ...CAPPED, seller_condition_id: condition })),
+      // The cap at the raw value, and numeric strings compared to the cent.
+      { ...UNDER, crack_cap_usd: 54 },
+      { ...CAPPED, value_usd: "71.25", nm_value_usd: "128.96", crack_cap_usd: "71.25" },
+      // Screened at its Card Ladder PSA price under its raw value, with no
+      // cap columns.
+      CAPPED_NEVER,
+      CAPPED_MAY,
+      // A crack row with no raw value keeps the eBay rule's reason and sales.
+      { ...UNPRICED_CRACK, unpriced_reason: "no_raw_comps_180d", screen_result: "no_evidence",
+        screen_evidence_usd: null, screen_evidence_source: null, screen_evidence_as_of: null },
+      // Every lane of the card's era.
+      { ...CAPPED, lane: "mid_raw" },
+      { ...CAPPED, lane: "vintage_raw" },
+    ]);
+    expect(parsed).toHaveLength(18);
+    expect(parsed[0]).toMatchObject({ crack_cap_psa_grade: 9, crack_cap_usd: 71.25, value_condition: "nm", seller_condition_id: "3" });
+    expect(parsed[2]).toMatchObject({ crack_cap_psa_grade: null, crack_cap_usd: null, screen_evidence_source: "crack_raw_nm" });
+    expect(parsed[13]).toMatchObject({
+      crack_cap_psa_grade: null, crack_cap_usd: null, screen_result: "never_clears",
+      screen_evidence_usd: 201.6, screen_evidence_source: "crack_capped_nm", screen_evidence_as_of: "2026-12-02",
+    });
+    // A row from before backend 000721 names neither cap column.
+    const { crack_cap_psa_grade: _grade, crack_cap_usd: _usd, ...before } = RAW;
+    expect(parseMercariLeads([before])[0]).toMatchObject({ crack_cap_psa_grade: null, crack_cap_usd: null });
+  });
+
+  it("fails closed on a crack row the CHECKs or the view forbid", () => {
+    const slabFloor = {
+      slab_floor_usd: 241, slab_floor_median_usd: 300, slab_floor_sales: 84, slab_floor_grades: [1, 2, 3, 4, 5, 6],
+      slab_floor_as_of: "2026-10-27", slab_grading_cost_usd: 22.4, slab_grading_days: 45, slab_selling_cost_usd: 41.3,
+      slab_net_value_usd: 177.3, slab_play_profit_usd: 137.7, slab_play_multiple: 4.477,
+    } as const;
+    const cases: [Record<string, unknown>, string][] = [
+      // A slab play, a floor or a kept row on a crack row.
+      [{ ...CAPPED, ...slabFloor, slab_play_state: "play" }, "slab play"],
+      [{ ...CAPPED, ...slabFloor }, "slab play"],
+      [{ ...CAPPED, multiple: null, net_value_usd: -1, kept_for: "slab_play" }, "kept for"],
+      // A ladder step, or a value the cap does not explain.
+      [{ ...CAPPED, value_condition: "nm_lp" }, "crack value"],
+      [{ ...CAPPED, value_usd: 128.96 }, "crack value"],
+      [{ ...CAPPED, value_usd: 70 }, "crack value"],
+      [{ ...UNDER, value_usd: 53.99 }, "crack value"],
+      [{ ...CAPPED, value_usd: 130 }, "crack value"],
+      // No cap, half a cap, or a cap no rule gives.
+      [{ ...CAPPED, crack_cap_psa_grade: null, crack_cap_usd: null }, "crack row"],
+      [{ ...CAPPED, crack_cap_psa_grade: null }, "crack cap"],
+      [{ ...CAPPED, crack_cap_usd: null }, "crack cap"],
+      [{ ...CAPPED, crack_cap_psa_grade: 10 }, "crack cap"],
+      [{ ...CAPPED, crack_cap_psa_grade: 7 }, "crack cap"],
+      [{ ...CAPPED, crack_cap_usd: 0, value_usd: 0 }, "crack cap"],
+      // A pool of 180 days, or 30 days on the eBay rule.
+      [{ ...CAPPED, value_window_days: 180 }, "crack window"],
+      [{ ...CAPPED, value_window_days: 30 }, "value window"],
+      // A holder, a withheld multiple or the PSA lane.
+      [{ ...CAPPED, holder_hint: "psa_10", title_psa_grade: 10 }, "crack row"],
+      [{ ...CAPPED, multiple: null, multiple_withheld_reason: "psa_thin_comps" }, "crack row"],
+      [{ ...CAPPED, lane: "psa", value_condition: null, nm_value_usd: null, value_psa_grade: null }, "crack row"],
+      // An unpriced crack row with a cap, even one screened at its cap, or one
+      // valued from TCGplayer.
+      [{ ...UNPRICED_CRACK, crack_cap_psa_grade: 9, crack_cap_usd: 71.25 }, "crack row"],
+      [{ ...CAPPED_NEVER, crack_cap_psa_grade: 9, crack_cap_usd: 201.6 }, "crack row"],
+      [{ ...UNPRICED_CRACK, value_basis: "crack_tcgplayer_market_v0" }, "value basis"],
+      // A cap on a row that is not a crack row.
+      [{ ...RAW, crack_cap_psa_grade: 9, crack_cap_usd: 150 }, "crack cap"],
+      [{ ...UNPRICED, crack_cap_psa_grade: 9, crack_cap_usd: 150 }, "crack cap"],
+      // The plain rule still holds off a crack basis: Near Mint on a card rated 3.
+      [{ ...CAPPED, value_basis: "ebay_rule_v0", crack_cap_psa_grade: null, crack_cap_usd: null }, "raw value"],
+    ];
+    for (const [row, what] of cases) {
+      expect(() => parseMercariLeads([row]), JSON.stringify(row)).toThrow(`Invalid Mercari lead ${what}`);
+    }
   });
 });

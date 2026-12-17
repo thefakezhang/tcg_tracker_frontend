@@ -17,7 +17,7 @@ Since phase L4 a fresh lead is photo-checked against the card its title names, b
 Since tcg_tracker #2517 the feed is lighter: copies of one card at one holder or grade are one row with "+N more ¥X-¥Y" to expand them, the default shows only rows with a multiple from C2C sellers, unpriced rows that could never clear the bars are flagged and hidden, and every value says how old its newest sale is.
 
 Tracking: tcg_tracker epic #2304, phases L1 and L4 (frontend), tcg_tracker #2340, #2517, #2905 and #3284.
-Backend contract: migrations `000616_mercari_title_leads`, `000617_mercari_lead_title_identity`, `000620_mercari_lead_scan_publication`, `000623_mercari_lead_photo_check_publication`, `000633_mercari_lead_auctions`, `000634_mercari_lead_photo_checks_paused`, `000638_mercari_lighter_leads`, `000646`, `000648`, `000653_mercari_psa_grading_tiers_and_cardladder_values`, `000681_mercari_raw_eras_condition_ladder` and `000718_mercari_lead_source_cross_check`, and `docs/mercari_title_leads.md` in the backend repo (sections "Fresh-lead photo checks (phase L4)" and "A lighter feed (#2517)").
+Backend contract: migrations `000616_mercari_title_leads`, `000617_mercari_lead_title_identity`, `000620_mercari_lead_scan_publication`, `000623_mercari_lead_photo_check_publication`, `000633_mercari_lead_auctions`, `000634_mercari_lead_photo_checks_paused`, `000638_mercari_lighter_leads`, `000646`, `000648`, `000653_mercari_psa_grading_tiers_and_cardladder_values`, `000681_mercari_raw_eras_condition_ladder`, `000718_mercari_lead_source_cross_check` and `000721` (other graders' slabs, #3313), and `docs/mercari_title_leads.md` in the backend repo (sections "Fresh-lead photo checks (phase L4)" and "A lighter feed (#2517)").
 
 ## The operator's rules behind the feed
 
@@ -52,6 +52,8 @@ Set by the operator on 2026-11-01, revised on 2026-11-25 (#2905), and enforced b
   The row names its step and the card shows its share and the Near Mint value beneath; the share is copy in the tab, never recomputed from the row.
 - Publisher v18's two raw shapes are gone: a vintage card rated 3 to 6 priced as damaged at P25 of the eBay window (`damaged_p25`), with a multiple, and a modern one at its Near Mint value as evidence only (`seller_condition_3_6`).
   No published row carried either after publisher v19's first publication (2026-11-25), backend 000689 (#2916) dropped them from the table's CHECKs, and the parser refuses both in every lane, so a raw row never withholds its multiple.
+- Since backend 000721 and publisher v25 (#3313, operator 2026-12-17: "other graders slabs should be piped through the 'what if we crack it and sell it raw' pipeline") a listing whose title names another grader's slab (ARS, BGS, CGC and others) is valued as its card cracked out and sold raw at Near Mint, capped at the card's Card Ladder PSA 9 price, else PSA 8, and held to the crack check's own bars, 1.15x and $20 of profit.
+  [Other graders' slabs, priced cracked](#other-graders-slabs-priced-cracked-backend-000721-3313) has the rule, its four defaults and what the tab shows.
 
 ## Goals
 
@@ -71,6 +73,7 @@ Set by the operator on 2026-11-01, revised on 2026-11-25 (#2905), and enforced b
 - A fresh lead says whether its photo check is queued and why, or why no check can confirm it, and a checked lead says when it was checked.
 - While photo checks are paused on the acquisition host, no lead says a check is queued and none offers to request one (#2437).
 - Auctions are a feed of their own, never ranked by a multiple: each is marked as an auction and leads with the highest bid that still clears 1.0x and $10 of profit, then its current bid, bid count and end (backend #2436, migration 000633).
+- Another grader's slab is never shown as a raw card or a PSA slab: it carries its own badge on every row, priced or unpriced, and a priced one shows its raw Near Mint value, its PSA cap and the bars it is held to (backend 000721, #3313).
 
 ## Non-goals
 
@@ -227,7 +230,49 @@ On a cold-crawl lead a request is recorded only, because only fresh leads are qu
   The parser does not hold the cross-check to the row's lane or value, because the backend does not: publisher v23 rewrites a row without touching these columns, so after a publisher rollback they can outlive the value they described, and failing the page on that would take the tab down.
   `crossCheckNote` handles it at display instead, showing the line only while it still describes the row (below).
 
+- another grader's slab (000721) is a row whose `value_basis` is `crack_ebay_rule_v0` or `crack_tcgplayer_market_v0`, priced or unpriced, held to `crack_shape_check` and `crack_cap_check`:
+  - the cap is both `crack_cap_psa_grade` and `crack_cap_usd` or neither, at grade 9 or 8 (never 10) and above zero, and a row on any other basis has neither, as the view returns them only on a crack basis;
+  - a crack row names no holder (`holder_unknown`), withholds no multiple, is never kept for a slab play, and has no PSA 1-6 floor or slab play state, as the view joins no floor to it;
+  - a priced crack row sits on a raw lane at `value_condition = 'nm'` whatever the seller's condition, with its cap, `value_usd` equal to the lower of `nm_value_usd` and `crack_cap_usd` to the cent, and a window of 30 or 60 days (30 on the TCGplayer basis only, as for any TCGplayer value); the ladder rule and "Near Mint means `nm_value_usd = value_usd`" hold only off a crack basis;
+  - an unpriced crack row carries no cap, and `crack_tcgplayer_market_v0` is a TCGplayer basis, so like `tcgplayer_market_v0` it is refused anywhere but a priced raw row (the publisher writes `crack_ebay_rule_v0` on every unpriced crack row).
+
 The match tier is the one new field that does not fail closed: a tier the matcher adds later is shown by its code, because it says how the card was read, not what it is worth.
+
+### Other graders' slabs, priced cracked (backend 000721, #3313)
+
+Operator, 2026-12-17: "other graders slabs should be piped through the 'what if we crack it and sell it raw' pipeline".
+Before it, a title naming an ARS, BGS or CGC slab was either a plain raw row at the seller's ladder step, with no mark at all and eligible for the PSA 1-6 slab play, or one the PSA rules overrode to raw; sellers ask slab prices, a median 3.94x the card's Near Mint raw value, so the feed's few valued rows of this kind were false leads.
+
+The publisher (v25) decides everything and the tab only shows it.
+A listing is a crack row when its title names another grader's slab, whatever the scan's holder hint was.
+The publisher reads the stated grade (beside the grader's name, else after GRADE or グレード, the lowest when there are several; "10+", Pristine, Black Label and Gold read as 10), takes the card's Near Mint raw value exactly as a raw lead gets it (`rawValueOf`, the source cross-check included), and fails closed, in this order: no raw value (the eBay rule's reason), authentic only, grade unread, grade under 7, a raw value on a 180-day pool, Card Ladder comps frozen, no cap.
+The cap is the card's Card Ladder PSA 9 price on at least 3 sales, else its PSA 8 price on the same test, never PSA 10 and never eBay PSA comps; the value is the lower of the raw value and the cap, with no seller-condition step, because the seller's code describes the slab and the card is sold as Near Mint.
+Net, multiple and an auction's maximum bid come from that value under the feed's cost model, and the bars are the crack check's own, 1.15x and $20 of profit, never looser than the feed's 1.0x and $10.
+
+The four defaults the operator may change (each is the publisher's and the CHECKs', not the tab's):
+
+| decision | default built | alternative |
+|---|---|---|
+| no Card Ladder PSA 8 or 9 price on 3 or more sales, or frozen comps | unpriced, with its own reason | the uncapped raw value |
+| bars | 1.15x and $20 of profit | the feed's 1.0x and $10 |
+| the cap of a stated 9.5 or 10 | PSA 9, else PSA 8, for every grade of 7 or over | PSA 10 |
+| lowest grade valued | 7 | 9 |
+
+The mark is `value_basis`, which is set on every row: `crack_ebay_rule_v0` or `crack_tcgplayer_market_v0` by the source of the raw value, so one test marks priced and unpriced crack rows alike (`isCrackLead`).
+Backend 000721 adds two view columns, `crack_cap_psa_grade` and `crack_cap_usd`, set on every priced crack row and returned only on a crack basis, so a stale cap left by a rollback to publisher v24 is never read; the route selects them.
+A crack row forms its own feed group and its own unpriced group, so a slab never hides inside a raw copy's group, whose members carry no holder badge.
+
+The source cross-check (#3284) and a crack row: the publisher keeps the cross-check on a priced crack row as `rawValueOf` left it, on the raw value, and writes none on an unpriced one.
+The tab shows it on a priced crack row by the same test as on any raw row, against `nm_value_usd`, which on a crack row is that raw value, so the line still describes what it compared; a disagreement there reads "...; the raw value is the lower" rather than "priced on the lower", because the cap can price the row under the lower source.
+An unpriced crack row shows no cross-check line, as no unpriced row does, and the parser accepts the five columns on any row by their own CHECK alone.
+
+Goals: never show another grader's slab as a raw card or a PSA slab; show a priced one's raw value, its cap and the bars it is held to; say why an unpriced one is unpriced and whether it could clear at the most the rule could value it at, its raw value capped at its Card Ladder PSA price.
+Non-goals: a crack filter or lane (priced crack rows are rare, and the badge marks them), the grader or the stated grade as columns (every priced crack row was read as 7 or over and takes the same cap; the unread and under-7 cases are reasons), and repricing anything in the tab.
+Known and accepted: the condition filter and the condition sort still read the seller's code on a crack row, which describes the slab.
+
+`npm run test:e2e:mercari-crack-plays` renders the real tab at `app/e2e/mercari-crack-plays` with the replay's shapes (two priced crack rows beside a plain raw lead, a priced crack auction, unpriced crack rows and auctions, one screened at its raw value and the Pikachu ex promo auction at its Card Ladder cap, one never clearing at its raw value, and with the screened rows shown the Lillie's Clefairy ex hidden at its cap and a crack row with no raw value that the crack bars hide), every row first passing `parseMercariLeads`, at desktop and phone widths in English and Japanese.
+The fixed-price crack row screened at its raw value by default is illustrative, because the replay's raw-screened rows all failed the bars.
+It checks the badge (text, colour, hint, the height of the badges beside it), the value and cap lines and their alignment, the bars, the reasons, the crack screen notes at the raw value and at the cap with no 2x wording and no cap grade, that the capped Clefairy is not shown by default, the no-raw-value note naming the crack bars and not the feed's, the lane hint, that the raw lead keeps its Raw badge, and that nothing overflows, and saves screenshots.
 
 ### Identified from photo (backend #2937)
 
@@ -260,6 +305,26 @@ TCGplayer's own `volatility_label` is not used, because it is blank on all but a
   The line shows only while it still describes the row's value: on a priced raw row whose Near Mint value is the lower of the two on a disagreement, and one of the values present otherwise (`crossCheckNote`); a row publisher v23 wrote, or rewrote after a rollback, shows none.
 - On an unpriced row, the never-a-deal screen: a grey "Can't be a deal" badge and "Even at 2x its best price on file ($4.50, SNKRDUNK, date), this listing could not clear 1.0x and $10 of profit at its ask" (`never_clears`); the best price on file for a row that could clear (`may_clear`); or that nothing prices it (`no_evidence`). A sale is named by its platform ("eBay sale").
 - When the row stands for a group of more than one, a "+N more ¥X-¥Y" button over the group's ask range; it expands the best 50 other copies, each on one line with its ask (linked to the listing), multiple or reason, seller condition, age and photo badge, and the number of listings in all when unpriced rows stand for more. A ladder row reads "priced as Lightly Played, 0.75 of Near Mint" (its own step and share), with "Near Mint $Y" beneath it. `value_basis = 'ebay_rule_v0'` reads "Provisional eBay value", never a final price; `cardladder_psa_v0` reads "Card Ladder PSA sales"; `tcgplayer_market_v0` reads "TCGplayer market"; an unknown basis is shown by its code.
+
+Another grader's slab differs in these places (backend 000721, #3313):
+
+- Where a raw card reads "Raw", a fuchsia "Other grader's slab" badge (`mercari-lead-crack`), whose hover text says how it is valued; it never carries a PSA grade badge or a slab play badge.
+- A priced one's value line reads "$71.25 · Cracked, sold as raw Near Mint" (`mercari-lead-value-line`), and beneath it the cap line (`mercari-lead-crack-cap`): "Raw Near Mint $128.96 (Provisional eBay value), capped at its PSA 9 price $71.25" when the cap is at or under the raw value, or "Raw Near Mint $54.00 (TCGplayer market), under its PSA 9 price $58.99" when it is above.
+  "PSA 9 price $71.25" is joined by non-breaking spaces, so a narrow card never wraps the grade away from its price.
+  The evidence line, the value's age and the cross-check that follow describe the raw value, and the net is after costs on the row's value.
+- Under its multiple, "Held to a cracked slab's bars: 1.15x and $20 of profit, not 1.0x and $10" (`mercari-lead-crack-bars`); a priced crack auction's maximum bid reads "max bid: the highest that still clears a cracked slab's 1.15x and $20 of profit" instead.
+- An unpriced one names its reason: graded authentic only (`crack_authentic_only`), no grade read from the title (`crack_grade_unread`), graded under 7 (`crack_grade_under_7`), a raw value on 180 days of sales (`crack_no_raw_pool_60d`), Card Ladder comps frozen (`crack_psa_cap_frozen`), or no Card Ladder PSA 9 or 8 price on 3 or more sales (`crack_no_psa_cap`); a card with no raw value at all keeps the eBay rule's reason.
+- An unpriced one with a raw value is screened against the crack bars at the most the crack rule could ever value it at, never at 2x a price on file, and its screen note names it.
+  At its raw value when its card has no Card Ladder PSA price under it (`screen_evidence_source = 'crack_raw_nm'`): "At its raw Near Mint value ($120.00, date), the most a cracked slab is valued at, this listing would clear 1.15x and $20 of profit", or "Even at its raw Near Mint value ..., this listing could not clear 1.15x and $20 of profit at its ask" with the grey "Can't be a deal" badge.
+  At its Card Ladder PSA 9 (else PSA 8) price when that is under the raw value (`crack_capped_nm`, since publisher v25's capped screen): "Even at its raw Near Mint value capped at its Card Ladder PSA price ($201.60, date), the most a cracked slab is valued at, this listing could not clear 1.15x and $20 of profit at its ask", or "At its raw Near Mint value capped at its Card Ladder PSA price ..., this listing would clear 1.15x and $20 of profit"; the date is the cap's newest Card Ladder sale.
+  The note names no cap grade, because an unpriced row carries no cap columns (000721's `crack_shape_check` holds them NULL there); the Japanese reads "素のカードの美品の価値は Card Ladder の PSA の価格（...）で頭打ちになり、これがケースから出した場合の評価の上限です".
+  This is what hides the replay's Lillie's Clefairy ex (`m93686431108`): $532.93 raw on a 180-day pool would clear, while at its PSA 9 price of $201.60 it nets $162.79 against a landed $307.67.
+  One with no raw value keeps the ordinary screen at 2x its best price on file, but the backend still holds it to the crack bars, so its note says so: "Even at 2x its best price on file ($25.00, TCGplayer, date), this listing could not clear a cracked slab's 1.15x and $20 of profit at its ask", or "Best price on file: ... It could clear a cracked slab's 1.15x and $20 of profit once its card has a raw value".
+  Such a row can clear the feed's 1.0x and $10 and still be hidden, which the ordinary note would misstate.
+  The crack wording applies only on a crack basis: a `crack_raw_nm` or `crack_capped_nm` source on any other row would read as an ordinary screen.
+  The parser accepts either source on any unpriced row, as 000638's screen CHECK does, which asks only for a non-blank source.
+  The unpriced lane's hint adds that another grader's slab is screened against 1.15x and $20 of profit: at its raw Near Mint value when it has one, capped at its Card Ladder PSA price if the card has one, and otherwise at 2x its best price.
+- "+N other listings" on an unpriced one counts the slabs of its card unpriced for the same reason, whatever the seller's condition, and says so.
 
 An auction card differs in these places:
 
@@ -331,8 +396,13 @@ Load more leads appends the next page; Refresh reloads the lane from the top.
 
 ## Known limits
 
-- The route selects the columns 000617, 000623 and 000633 append to `mercari_leads_v`, and PostgREST answers a select naming a missing column with a 400, so each version must ship after its migration is applied; until then, and until the publisher has run, the route answers "Mercari leads are unavailable". It was built and tested against the migrations' column lists with fixtures, and `route.test.ts` pins the selected columns to the view's current list (000718's five cross-check columns last).
+- The route selects the columns 000617, 000623 and 000633 append to `mercari_leads_v`, and PostgREST answers a select naming a missing column with a 400, so each version must ship after its migration is applied; until then, and until the publisher has run, the route answers "Mercari leads are unavailable".
+  It was built and tested against the migrations' column lists with fixtures, and `route.test.ts` pins the selected columns to the view's current list (000718's five cross-check columns, then 000721's two crack cap columns, last).
   The cross-check columns ship after backend 000718 is applied; they are NULL, and the line absent, until publisher v24 runs on the acquisition host.
+- The crack cap columns ship after backend 000721 is applied, and this version must be live before publisher v25 is installed: the parser of an earlier version fails the whole page on a priced crack row (capped below its raw value, at Near Mint on a seller condition of 3 to 6, or on the TCGplayer basis at 30 days).
+  It parses an unpriced crack row, which it shows by its reason's code until this version is live.
+  A browser tab left open on an older bundle fails until reloaded.
+  On a rollback to publisher v24 the crack rows are rewritten as plain rows, and this version reads both.
 - An auction's current bid is as of its newest observation, so a bid placed since can already be over the maximum shown; and auctions observed before the lead scan read bid counts and ends show both as not read yet.
 - The route calls `mercari_lead_groups` and selects 000638's columns, so this version ships after 000638 is applied; before it the route answers "Mercari leads are unavailable".
 - A group's expansion shows its best 50 other copies; a larger group says how many it holds.
