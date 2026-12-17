@@ -74,6 +74,12 @@ export type MercariScreenResult = "never_clears" | "may_clear" | "no_evidence";
 export type MercariSlabPlayState = "play" | "unverified";
 // Why a row that misses the raw bars was published (backend 000648, #2710).
 export type MercariKeptFor = "slab_play";
+// The source cross-check of a raw lead's card (backend 000718, #3284): eBay
+// and TCGplayer both have good data (5 Japanese-title eBay sales and 3 Near
+// Mint TCGplayer copies sold in 90 days) and their values are within 35% of
+// each other ("agree"), or further apart, so the lead is priced on the lower
+// ("disagree"); or not both have good data ("not_checked").
+export type MercariCrossCheck = "agree" | "disagree" | "not_checked";
 
 // The group a feed row stands for (backend mercari_lead_groups, 000638): the
 // visible copies of one card at one holder or grade, this row the best under
@@ -228,6 +234,16 @@ export type MercariLead = {
   // When a status re-check last read the listing still on sale, newer than
   // observed_at (backend 000658, #2774); null when none has since.
   on_sale_confirmed_at: string | null;
+  // The source cross-check (backend 000718, #3284): its outcome, each
+  // source's Near Mint value of the card (null for a source that does not
+  // price it), and the two 90-day sales counts (null when only one source
+  // prices the card). All null off a priced raw row and on a row a publisher
+  // before v24 wrote.
+  value_cross_check: MercariCrossCheck | null;
+  cross_check_ebay_usd: number | null;
+  cross_check_ebay_sales: number | null;
+  cross_check_tcgplayer_usd: number | null;
+  cross_check_tcgplayer_sales: number | null;
   // The group a feed row stands for; null on a group member read in full.
   group: MercariLeadGroup | null;
 };
@@ -331,6 +347,7 @@ const WITHHELD_REASONS = new Set(["psa_grade_unread", "psa_thin_comps"]);
 const VALUE_CONDITIONS = new Set(["nm", "nm_lp", "lp", "mp", "damaged"]);
 // The raw lanes, one per era of the card's set (backend 000681, #2905).
 const RAW_LANES: ReadonlySet<MercariLeadLane> = new Set(["modern_raw", "mid_raw", "vintage_raw"]);
+const CROSS_CHECKS: ReadonlySet<string> = new Set(["agree", "disagree", "not_checked"]);
 // The ladder step a seller condition of 3 to 6 is valued at, and its share of
 // the Near Mint value: TCGplayer's played-condition sales against Near Mint on
 // Japanese cards over $20 (operator, 2026-11-25). The backend names the step
@@ -689,6 +706,29 @@ export function parseMercariLeads(value: unknown): MercariLead[] {
         || Date.parse(onSaleConfirmedAt) <= Date.parse(requiredTimestamp(row.observed_at, "observed_at")))) {
       throw invalid("on-sale confirmation", index);
     }
+    // The source cross-check, as 000718's CHECK holds it, which relates only
+    // these five columns: none without an outcome; both values and both
+    // counts on a compared pair; and on a card not compared, the value of
+    // each source that prices it and the two counts exactly when both do.
+    const crossCheck = optionalString(row.value_cross_check, "value_cross_check");
+    const crossEbayUsd = optionalNumber(row.cross_check_ebay_usd, "cross_check_ebay_usd");
+    const crossEbaySales = optionalInteger(row.cross_check_ebay_sales, "cross_check_ebay_sales");
+    const crossTcgUsd = optionalNumber(row.cross_check_tcgplayer_usd, "cross_check_tcgplayer_usd");
+    const crossTcgSales = optionalInteger(row.cross_check_tcgplayer_sales, "cross_check_tcgplayer_sales");
+    if (crossCheck === null) {
+      if (crossEbayUsd !== null || crossEbaySales !== null || crossTcgUsd !== null || crossTcgSales !== null) {
+        throw invalid("cross-check", index);
+      }
+    } else if (!CROSS_CHECKS.has(crossCheck)
+      || (crossEbayUsd !== null && crossEbayUsd <= 0) || (crossTcgUsd !== null && crossTcgUsd <= 0)
+      || (crossEbaySales !== null && crossEbaySales < 0) || (crossTcgSales !== null && crossTcgSales < 0)
+      || (crossEbayUsd === null && crossTcgUsd === null)
+      || (crossEbaySales !== null) !== (crossEbayUsd !== null && crossTcgUsd !== null)
+      || (crossTcgSales !== null) !== (crossEbaySales !== null)
+      || (crossCheck !== "not_checked"
+        && (crossEbaySales === null || crossEbaySales < 1 || crossTcgSales === null || crossTcgSales < 1))) {
+      throw invalid("cross-check", index);
+    }
     // A service level comes whole, with its price and a turnaround, or not
     // at all (000653).
     if (slabLevel === null
@@ -812,6 +852,11 @@ export function parseMercariLeads(value: unknown): MercariLead[] {
       slab_grading_business_days_min: slabBusinessMin,
       slab_grading_business_days_max: slabBusinessMax,
       on_sale_confirmed_at: onSaleConfirmedAt,
+      value_cross_check: crossCheck as MercariCrossCheck | null,
+      cross_check_ebay_usd: crossEbayUsd,
+      cross_check_ebay_sales: crossEbaySales,
+      cross_check_tcgplayer_usd: crossTcgUsd,
+      cross_check_tcgplayer_sales: crossTcgSales,
       group: parseGroup(row, externalItemId, index),
     };
   });
@@ -1299,6 +1344,40 @@ function ageClass(hours: number): string {
   if (hours < 24) return "border-emerald-500/50 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200";
   if (hours < 72) return "border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-200";
   return "border-red-500/50 bg-red-500/10 text-red-800 dark:text-red-200";
+}
+
+// The cross-check line of a lead (backend 000718, #3284), or null when there
+// is none to show. The two values are the card's Near Mint values, so the
+// line is read against nm_value_usd, never the ladder's stepped value.
+// The backend relates the cross-check columns only to each other, because a
+// publisher before v24 rewrites a row without them; so the line is shown
+// only while it still describes the row's value: a priced raw row whose Near
+// Mint value is the lower of the two on a disagreement, and one of the
+// values present otherwise.
+export type MercariCrossCheckNote =
+  | { kind: "agree" | "disagree"; ebayUsd: number; ebaySales: number; tcgplayerUsd: number; tcgplayerSales: number }
+  | { kind: "thin"; ebaySales: number; tcgplayerSales: number }
+  | { kind: "ebay_only" | "tcgplayer_only" };
+
+export function crossCheckNote(lead: MercariLead): MercariCrossCheckNote | null {
+  const state = lead.value_cross_check;
+  const nm = lead.nm_value_usd;
+  if (state === null || nm === null || lead.value_usd === null || !RAW_LANES.has(lead.lane)) return null;
+  const ebayUsd = lead.cross_check_ebay_usd;
+  const tcgplayerUsd = lead.cross_check_tcgplayer_usd;
+  const same = (value: number | null) => value !== null && Math.abs(value - nm) < 0.005;
+  if (ebayUsd === null || tcgplayerUsd === null) {
+    if (state !== "not_checked") return null;
+    if (tcgplayerUsd === null && same(ebayUsd)) return { kind: "ebay_only" };
+    if (ebayUsd === null && same(tcgplayerUsd)) return { kind: "tcgplayer_only" };
+    return null;
+  }
+  const ebaySales = lead.cross_check_ebay_sales;
+  const tcgplayerSales = lead.cross_check_tcgplayer_sales;
+  if (ebaySales === null || tcgplayerSales === null) return null;
+  if (state === "disagree" ? !same(Math.min(ebayUsd, tcgplayerUsd)) : !(same(ebayUsd) || same(tcgplayerUsd))) return null;
+  if (state === "not_checked") return { kind: "thin", ebaySales, tcgplayerSales };
+  return { kind: state, ebayUsd, ebaySales, tcgplayerUsd, tcgplayerSales };
 }
 
 // A value's newest sale more than two weeks old reads amber: the value may
@@ -1796,6 +1875,19 @@ function LeadCard({
         grade: lead.title_psa_grade ?? "",
       })
       : t(WITHHELD_KEYS[lead.multiple_withheld_reason]);
+  const crossCheck = crossCheckNote(lead);
+  const crossCheckText = crossCheck === null
+    ? null
+    : crossCheck.kind === "agree" || crossCheck.kind === "disagree"
+      ? t(crossCheck.kind === "agree" ? "mercariLeads.crossCheck.agree" : "mercariLeads.crossCheck.disagree", {
+        ebay: formatUsd(crossCheck.ebayUsd),
+        ebaySales: crossCheck.ebaySales,
+        tcgplayer: formatUsd(crossCheck.tcgplayerUsd),
+        tcgplayerSales: crossCheck.tcgplayerSales,
+      })
+      : crossCheck.kind === "thin"
+        ? t("mercariLeads.crossCheck.thin", { ebaySales: crossCheck.ebaySales, tcgplayerSales: crossCheck.tcgplayerSales })
+        : t(crossCheck.kind === "ebay_only" ? "mercariLeads.crossCheck.ebayOnly" : "mercariLeads.crossCheck.tcgplayerOnly");
   const listedKey: TranslationKey = lead.source_created_at ? "mercariLeads.listedAgo" : "mercariLeads.firstSeenAgo";
   const setLabel = lead.set_name ? `${lead.set_name} (${lead.set_code})` : lead.set_code;
   const releaseInfo = setAge(lead.set_release_date);
@@ -2142,6 +2234,15 @@ function LeadCard({
                         date: unbroken(formatDate(lead.value_as_of, language)),
                       })}
                   </dd>
+                  {crossCheck !== null && (
+                    <dd
+                      className={`text-xs ${crossCheck.kind === "disagree" ? `font-medium ${STALE_VALUE_CLASS}` : "text-muted-foreground"}`}
+                      data-testid="mercari-lead-cross-check"
+                      data-cross-check={crossCheck.kind}
+                    >
+                      {crossCheckText}
+                    </dd>
+                  )}
                   {valueAge !== null && (
                     <dd
                       className={`text-xs ${staleValue ? `font-medium ${STALE_VALUE_CLASS}` : "text-muted-foreground"}`}

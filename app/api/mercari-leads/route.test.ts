@@ -408,6 +408,9 @@ const VIEW_COLUMNS_000648 = [
   // 000653 (#2755): the PSA service level a slab play is graded at.
   "slab_grading_service_level", "slab_grading_business_days_min", "slab_grading_business_days_max",
   "on_sale_confirmed_at",
+  // 000718 (#3284): the source cross-check.
+  "value_cross_check", "cross_check_ebay_usd", "cross_check_ebay_sales",
+  "cross_check_tcgplayer_usd", "cross_check_tcgplayer_sales",
 ];
 
 describe("Mercari leads column list", () => {

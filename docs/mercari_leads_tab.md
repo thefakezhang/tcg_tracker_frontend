@@ -16,8 +16,8 @@ Since phase L4 a fresh lead is photo-checked against the card its title names, b
 
 Since tcg_tracker #2517 the feed is lighter: copies of one card at one holder or grade are one row with "+N more ¥X-¥Y" to expand them, the default shows only rows with a multiple from C2C sellers, unpriced rows that could never clear the bars are flagged and hidden, and every value says how old its newest sale is.
 
-Tracking: tcg_tracker epic #2304, phases L1 and L4 (frontend), tcg_tracker #2340, #2517 and #2905.
-Backend contract: migrations `000616_mercari_title_leads`, `000617_mercari_lead_title_identity`, `000620_mercari_lead_scan_publication`, `000623_mercari_lead_photo_check_publication`, `000633_mercari_lead_auctions`, `000634_mercari_lead_photo_checks_paused`, `000638_mercari_lighter_leads`, `000646`, `000648`, `000653_mercari_psa_grading_tiers_and_cardladder_values` and `000681_mercari_raw_eras_condition_ladder`, and `docs/mercari_title_leads.md` in the backend repo (sections "Fresh-lead photo checks (phase L4)" and "A lighter feed (#2517)").
+Tracking: tcg_tracker epic #2304, phases L1 and L4 (frontend), tcg_tracker #2340, #2517, #2905 and #3284.
+Backend contract: migrations `000616_mercari_title_leads`, `000617_mercari_lead_title_identity`, `000620_mercari_lead_scan_publication`, `000623_mercari_lead_photo_check_publication`, `000633_mercari_lead_auctions`, `000634_mercari_lead_photo_checks_paused`, `000638_mercari_lighter_leads`, `000646`, `000648`, `000653_mercari_psa_grading_tiers_and_cardladder_values`, `000681_mercari_raw_eras_condition_ladder` and `000718_mercari_lead_source_cross_check`, and `docs/mercari_title_leads.md` in the backend repo (sections "Fresh-lead photo checks (phase L4)" and "A lighter feed (#2517)").
 
 ## The operator's rules behind the feed
 
@@ -32,6 +32,11 @@ Set by the operator on 2026-11-01, revised on 2026-11-25 (#2905), and enforced b
   A TCGplayer value is the market price on the card's Near Mint SKU, labelled "TCGplayer market" (`value_basis = 'tcgplayer_market_v0'`), and its evidence line counts the copies sold in the window that decided, so its window is 30, 60 or 180 days and its count at least one; "1 sale in the last 30 days, on <date>" reads in the singular.
   The eBay value keeps the eBay rule's own 60 or 180 days and reads "Provisional eBay value".
   This replaces TCGplayer first (backend 000679 and 000680, #2895), which took a single TCGplayer sale over 25 eBay ones.
+- Since backend 000718 and publisher v24 (#3284, operator 2026-12-16, after the trip deals sheet's rule of 2026-12-01: "if they both have good data I want a cross check") the two sources are cross-checked.
+  When eBay has 5 or more Japanese-title raw sales and TCGplayer 3 or more Near Mint copies sold, each in 90 days, and the two Near Mint values are within 35% of each other, the lead keeps the value of the source with more sales and is marked cross-checked.
+  When they are further apart the lead is priced on the lower of the two and flagged "Sources disagree", with both values and both counts.
+  Otherwise the lead says it is not cross-checked.
+  A PSA lead is never cross-checked.
   The parser accepts the TCGplayer basis on every raw lane at every raw value condition, and fails closed on it anywhere else.
 - A raw card the seller rates 3 to 6 is valued at a step of its Near Mint value, with a multiple, in every era ("We should be using tiers, not going from NM immediately to damaged"):
 
@@ -218,6 +223,10 @@ On a cold-crawl lead a request is recorded only, because only fresh leads are qu
 - `photo_check_priority` is NULL or an integer from 1 to 3, and, as 000623's queue CHECK holds, set only on an unchecked `lead_scan` row whose title card is in the photo scope, so a badge never says a check is on its way when none can come.
 - `photo_checks_paused` (000634) is a boolean, true only on a `lead_scan` row, and a row whose publication was paused carries no band, as 000634's CHECK holds for the publication's queue counts.
 
+- the source cross-check (000718) is held to its own CHECK, which relates only its five columns: none of them without an outcome; `agree` or `disagree` with both values and both counts, each at least one sale; and `not_checked` with the value of each source that prices the card and the two counts exactly when both do.
+  The parser does not hold the cross-check to the row's lane or value, because the backend does not: publisher v23 rewrites a row without touching these columns, so after a publisher rollback they can outlive the value they described, and failing the page on that would take the tab down.
+  `crossCheckNote` handles it at display instead, showing the line only while it still describes the row (below).
+
 The match tier is the one new field that does not fail closed: a tier the matcher adds later is shown by its code, because it says how the card was read, not what it is worth.
 
 ### Identified from photo (backend #2937)
@@ -246,6 +255,9 @@ It is a warning for the operator to weigh, not a price adjustment: the value, ne
 TCGplayer's own `volatility_label` is not used, because it is blank on all but a few dozen of roughly 457,000 SKUs.
 - On a raw lead whose card has a Card Ladder PSA 1-6 floor: when it is a play, a green panel with the profit after grading ("+$466.81 profit even if it grades PSA 1-6 · 1.7x"), the floor ("Card Ladder PSA 1-6: $1,401.00, the lower quarter of 47 sales (newest date)") and the arithmetic (floor less eBay costs less grading, with the PSA service level and its turnaround in business days, or the grading days on an older publication, against the landed ask), and a "Slab play" badge; when only a set and name named the card, the panel is amber, the badge reads "Slab play: check the card" and the panel says to check the photos before buying; when the floor does not pay for grading, no grading cost is set, or the photos disagree, one muted line with the floor and the reason.
 - The value with its basis, holder, sample count, window and newest-sale date, how old that sale is ("value as of 3 days ago", amber with "no newer sale" past 14 days, because a value with no recent sale may have moved; backend `value_age_days`), then the net after eBay fees and postage.
+- On a priced raw lead since backend 000718 (#3284), the source cross-check, under the evidence line (`mercari-lead-cross-check`): "Cross-checked: eBay $120.00 (12 sales) and TCGplayer $110.00 (8 sold) agree within 35% at Near Mint, over 90 days", muted; "Sources disagree: eBay $120.00 (7 sales) against TCGplayer $200.00 (3 sold) at Near Mint, over 90 days; priced on the lower", amber and medium weight; or "Not cross-checked" with the reason, too few sales in 90 days to compare (with both counts) or only one source pricing the card.
+  The two values are the card's Near Mint values, so on a ladder row they are read against the "Near Mint" line, not the stepped value.
+  The line shows only while it still describes the row's value: on a priced raw row whose Near Mint value is the lower of the two on a disagreement, and one of the values present otherwise (`crossCheckNote`); a row publisher v23 wrote, or rewrote after a rollback, shows none.
 - On an unpriced row, the never-a-deal screen: a grey "Can't be a deal" badge and "Even at 2x its best price on file ($4.50, SNKRDUNK, date), this listing could not clear 1.0x and $10 of profit at its ask" (`never_clears`); the best price on file for a row that could clear (`may_clear`); or that nothing prices it (`no_evidence`). A sale is named by its platform ("eBay sale").
 - When the row stands for a group of more than one, a "+N more ¥X-¥Y" button over the group's ask range; it expands the best 50 other copies, each on one line with its ask (linked to the listing), multiple or reason, seller condition, age and photo badge, and the number of listings in all when unpriced rows stand for more. A ladder row reads "priced as Lightly Played, 0.75 of Near Mint" (its own step and share), with "Near Mint $Y" beneath it. `value_basis = 'ebay_rule_v0'` reads "Provisional eBay value", never a final price; `cardladder_psa_v0` reads "Card Ladder PSA sales"; `tcgplayer_market_v0` reads "TCGplayer market"; an unknown basis is shown by its code.
 
@@ -319,7 +331,8 @@ Load more leads appends the next page; Refresh reloads the lane from the top.
 
 ## Known limits
 
-- The route selects the columns 000617, 000623 and 000633 append to `mercari_leads_v`, and PostgREST answers a select naming a missing column with a 400, so each version must ship after its migration is applied; until then, and until the publisher has run, the route answers "Mercari leads are unavailable". It was built and tested against the migrations' column lists with fixtures, and `route.test.ts` pins the selected columns to the view's current list (000658's `on_sale_confirmed_at` last).
+- The route selects the columns 000617, 000623 and 000633 append to `mercari_leads_v`, and PostgREST answers a select naming a missing column with a 400, so each version must ship after its migration is applied; until then, and until the publisher has run, the route answers "Mercari leads are unavailable". It was built and tested against the migrations' column lists with fixtures, and `route.test.ts` pins the selected columns to the view's current list (000718's five cross-check columns last).
+  The cross-check columns ship after backend 000718 is applied; they are NULL, and the line absent, until publisher v24 runs on the acquisition host.
 - An auction's current bid is as of its newest observation, so a bid placed since can already be over the maximum shown; and auctions observed before the lead scan read bid counts and ends show both as not read yet.
 - The route calls `mercari_lead_groups` and selects 000638's columns, so this version ships after 000638 is applied; before it the route answers "Mercari leads are unavailable".
 - A group's expansion shows its best 50 other copies; a larger group says how many it holds.
