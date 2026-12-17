@@ -243,6 +243,12 @@ export const LEAD_COLUMNS = [
   "cross_check_ebay_sales",
   "cross_check_tcgplayer_usd",
   "cross_check_tcgplayer_sales",
+  // Appended by backend 000721 (#3313): the Card Ladder PSA grade and price
+  // that cap another grader's slab valued cracked, returned on a crack basis
+  // only. Selecting them before 000721 is applied is a 400 from PostgREST, so
+  // this ships after it.
+  "crack_cap_psa_grade",
+  "crack_cap_usd",
 ].join(", ");
 
 function isOneOf<T extends string>(values: readonly T[], value: string): value is T {

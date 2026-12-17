@@ -374,11 +374,11 @@ describe("protected Mercari leads route", () => {
   });
 });
 
-// mercari_leads_v's columns as backend migration 000638 defines them, in
+// mercari_leads_v's columns as backend migration 000721 defines them, in
 // order (the backend pins the same list in TestMercariLeadsViewColumns).
 // PostgREST answers a select naming a missing column with a 400, so the route
 // must never ask for anything outside it.
-const VIEW_COLUMNS_000648 = [
+const VIEW_COLUMNS = [
   "platform", "external_item_id", "publication_id", "publication_published_at", "published_at",
   "source_kind", "source_run_id", "source_item_type", "canonical_url", "sanitized_title", "ask_jpy",
   "shipping_payer_id", "shipping_payer", "buyer_pays_shipping", "shipping_method_id", "shipping_added_jpy",
@@ -411,10 +411,12 @@ const VIEW_COLUMNS_000648 = [
   // 000718 (#3284): the source cross-check.
   "value_cross_check", "cross_check_ebay_usd", "cross_check_ebay_sales",
   "cross_check_tcgplayer_usd", "cross_check_tcgplayer_sales",
+  // 000721 (#3313): the PSA cap of another grader's slab valued cracked.
+  "crack_cap_psa_grade", "crack_cap_usd",
 ];
 
 describe("Mercari leads column list", () => {
-  it("selects only columns mercari_leads_v has, each once, including the source kind and the photo-check band", async () => {
+  it("selects only columns mercari_leads_v has, each once, including the source kind, the photo-check band and the crack cap", async () => {
     mocks.getUser.mockResolvedValue({ data: { user: { id: "operator" } } });
     const query = serve([group("m12345678901")], []);
 
@@ -431,7 +433,9 @@ describe("Mercari leads column list", () => {
     expect(columns).toContain("photo_checks_paused");
     expect(columns).toContain("screen_result");
     expect(columns).toContain("value_age_days");
-    expect(columns.filter((column) => !VIEW_COLUMNS_000648.includes(column))).toEqual([]);
+    expect(columns).toContain("value_cross_check");
+    expect(columns.slice(-2)).toEqual(["crack_cap_psa_grade", "crack_cap_usd"]);
+    expect(columns.filter((column) => !VIEW_COLUMNS.includes(column))).toEqual([]);
   });
 });
 
