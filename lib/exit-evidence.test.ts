@@ -5,6 +5,7 @@ import {
   exitEvidenceTitleKey,
   exitIsMeasured,
   exitSaleEvidence,
+  exitSalesTitleKey,
   isExitEvidence,
   MEASURED_EXIT_EVIDENCE,
 } from "./exit-evidence";
@@ -112,6 +113,33 @@ describe("exitEvidenceTitleKey", () => {
     expect(exitEvidenceTitleKey("sale_condition_stepped")).toBe("exitEvidence.stepped.title");
     expect(exitEvidenceTitleKey("sale_measured")).toBeNull();
     expect(exitEvidenceTitleKey(null)).toBeNull();
+  });
+
+  // A Pokemon TCGplayer exit is unmeasured (no comp spread) while its sales
+  // line shows copies sold in 30 days, so "nothing shows this printing still
+  // trades" would contradict the line under it.
+  it("drops the no-recent-sale clause when the exit shows its own sales", () => {
+    const sales = exitSaleEvidence(4, 30, "2026-12-10", false);
+    expect(exitEvidenceTitleKey("sale_unmeasured", sales)).toBe("exitEvidence.unmeasured.withSalesTitle");
+    expect(exitEvidenceTitleKey("sale_unmeasured", null)).toBe("exitEvidence.unmeasured.title");
+    expect(exitEvidenceTitleKey("sale_condition_stepped", sales)).toBe("exitEvidence.stepped.title");
+  });
+});
+
+describe("exitSalesTitleKey", () => {
+  it("is neutral for an exit that is not thin", () => {
+    const sales = exitSaleEvidence(9, 45, "2026-12-01", false)!;
+    expect(exitSalesTitleKey("sale_measured", sales)).toBe("exitEvidence.sales.title");
+    expect(exitSalesTitleKey("sale_condition_stepped", sales)).toBe("exitEvidence.sales.title");
+  });
+
+  // Only a non-stepped 130point exit ranks below a TCGplayer exit with recent
+  // sales; a stepped exit already ranks after every sale of its tier, so the
+  // ranking sentence would describe a move that never happens to it.
+  it("keeps the ranking sentence for a thin 130point exit and leaves it off a stepped one", () => {
+    const thin = exitSaleEvidence(2, 90, "2026-11-20", true)!;
+    expect(exitSalesTitleKey("sale_measured", thin)).toBe("exitEvidence.sales.thinTitle");
+    expect(exitSalesTitleKey("sale_condition_stepped", thin)).toBe("exitEvidence.sales.thinSteppedTitle");
   });
 });
 

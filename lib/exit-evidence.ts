@@ -83,10 +83,20 @@ export function exitEvidenceMarkerKey(
 }
 
 // The marker's tooltip: what the marked exit is.
+//
+// An unmeasured exit's usual title says nothing shows the printing still
+// trades. That is the MTG reading, where the liquidity bar decides it, and it
+// is false beside a sales line: a Pokemon TCGplayer exit is unmeasured because
+// no comp spread backs its price, while the line under it says how many copies
+// sold in the last 30 days. So an unmeasured exit that shows its own sales
+// gets a title without that clause.
 export function exitEvidenceTitleKey(
   evidence: ExitEvidence | null | undefined,
+  sales: ExitSaleEvidence | null = null,
 ): TranslationKey | null {
-  if (evidence === "sale_unmeasured") return "exitEvidence.unmeasured.title";
+  if (evidence === "sale_unmeasured") {
+    return sales ? "exitEvidence.unmeasured.withSalesTitle" : "exitEvidence.unmeasured.title";
+  }
   if (evidence === "sale_condition_stepped") return "exitEvidence.stepped.title";
   return null;
 }
@@ -123,6 +133,25 @@ export function exitSaleEvidence(
     lastSaleDate: lastSaleDate ?? null,
     thin: thin === true,
   };
+}
+
+// The sales line's tooltip.
+//
+// Thin means one thing everywhere: the 130point median the price comes from
+// rests on three sales or fewer, or on a 180-day window. What follows from it
+// does not. A thin 130point exit ranks below a TCGplayer exit with recent
+// sales, and its tooltip says so. A condition-stepped exit (tier 2) is flagged
+// by the same test, because the median under its MP step is just as thin, but
+// it already ranks after every sale of its tier, so the ranking never applies
+// to it (backend 000716 keeps its rank); its tooltip names the median it is
+// stepped from and stops there.
+export function exitSalesTitleKey(
+  evidence: ExitEvidence | null | undefined,
+  sales: ExitSaleEvidence,
+): TranslationKey {
+  if (!sales.thin) return "exitEvidence.sales.title";
+  if (evidence === "sale_condition_stepped") return "exitEvidence.sales.thinSteppedTitle";
+  return "exitEvidence.sales.thinTitle";
 }
 
 // The provenance behind an unmeasured exit, which is the difference between

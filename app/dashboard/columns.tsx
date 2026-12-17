@@ -21,7 +21,7 @@ import { MtgLabelEvidence } from "./MtgLabelEvidence";
 
 import { formatJpy, formatRoi, formatUsd, formatUsdCompact } from "@/lib/money";
 import { priceKindMarkerKey, priceKindTitleKey } from "@/lib/price-kind";
-import { exitEvidenceDetail, exitEvidenceMarkerKey, exitEvidenceTitleKey, exitSaleEvidence } from "@/lib/exit-evidence";
+import { exitEvidenceDetail, exitEvidenceMarkerKey, exitEvidenceTitleKey, exitSaleEvidence, exitSalesTitleKey } from "@/lib/exit-evidence";
 import { formatDate } from "@/lib/dates";
 import { laneLabel } from "@/lib/lane";
 import { MtgPrintingBadges, mtgLanguageLabel } from "./MtgPrintingBadges";
@@ -59,13 +59,13 @@ export function PriceCell({ entry, align = "left", badgeVariant = "secondary" }:
   // sold 2026-10-09, 2 copies in 30 days" is actionable where "unverified"
   // alone is only discouraging.
   const evidenceKey = exitEvidenceMarkerKey(entry.evidence);
-  const evidenceTitleKey = exitEvidenceTitleKey(entry.evidence);
 
   // The sales the exit rests on, beside every exit that has them (#3270): a
   // two-sale median or a 180-day window reads as thin before anyone acts on
   // it. Thin is the backend's verdict (best_buy_thin), shown, never hidden,
   // and only ever about a 130point median.
   const sales = exitSaleEvidence(entry.saleCount, entry.saleWindowDays, entry.lastSaleDate, entry.thin);
+  const evidenceTitleKey = exitEvidenceTitleKey(entry.evidence, sales);
   const salesParams = sales
     ? { count: sales.count, window: sales.windowDays, date: formatDate(sales.lastSaleDate, language) }
     : undefined;
@@ -118,7 +118,7 @@ export function PriceCell({ entry, align = "left", badgeVariant = "secondary" }:
       {sales && salesParams && (
         <div
           className={`text-[10px] tabular-nums ${sales.thin ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"} ${align === "right" ? "text-right" : ""}`}
-          title={t(sales.thin ? "exitEvidence.sales.thinTitle" : "exitEvidence.sales.title", salesParams)}
+          title={t(exitSalesTitleKey(entry.evidence, sales), salesParams)}
         >
           {t(salesParams.date ? "exitEvidence.salesLast" : "exitEvidence.sales", salesParams)}
         </div>

@@ -112,6 +112,47 @@ describe("PriceCell exit evidence (#3270)", () => {
     expect(marker.getAttribute("title")).not.toMatch(/liquidity bar/);
   });
 
+  // A stepped exit is flagged when the 130point median under its MP step is
+  // thin, but it never ranks below a TCGplayer exit on that account (it
+  // already ranks after every sale of its tier), so its tooltip names the
+  // median and stops.
+  it("explains a thin stepped exit without the ranking sentence", () => {
+    renderCell(entry({
+      kind: "sold", evidence: "sale_condition_stepped", locationName: "130point",
+      saleCount: 3, saleWindowDays: 180, lastSaleDate: null, thin: true,
+    }));
+    const line = screen.getByText("3 sold · 180d");
+    expect(line.className).toMatch(/text-amber-600/);
+    const title = line.getAttribute("title") ?? "";
+    expect(title).toBe("Thin: the 130point median this MP step is taken from rests on 3 sales over 180 days.");
+    expect(title).not.toMatch(/ranks below/);
+  });
+
+  it("keeps the ranking sentence on a thin 130point exit that is not stepped", () => {
+    renderCell(entry({
+      kind: "sold", evidence: "sale_measured", locationName: "130point",
+      saleCount: 3, saleWindowDays: 180, lastSaleDate: null, thin: true,
+    }));
+    expect(screen.getByText("3 sold · 180d").getAttribute("title")).toMatch(/ranks below a TCGplayer exit with recent sales/);
+  });
+
+  // The unmeasured title's "nothing shows this printing still trades - no
+  // recent sale" contradicts a line reading "4 sold · 30d" under it.
+  it("does not say nothing trades beside an unmeasured exit that shows its sales", () => {
+    renderCell(entry({
+      kind: "sold", evidence: "sale_unmeasured", locationName: "tcgplayer",
+      saleCount: 4, saleWindowDays: 30, lastSaleDate: "2026-12-10", qty30d: 4, thin: false,
+    }));
+    const title = screen.getByText("unverified").getAttribute("title") ?? "";
+    expect(title).not.toMatch(/still trades|no recent sale/);
+    expect(title).toMatch(/no comp spread backs this price/);
+  });
+
+  it("keeps the no-recent-sale title where no sales line is shown", () => {
+    renderCell(entry({ kind: "sold", evidence: "sale_unmeasured", locationName: "tcgplayer", qty30d: 0 }));
+    expect(screen.getByText("unverified").getAttribute("title")).toMatch(/nothing shows this printing still trades/);
+  });
+
   it("does not claim nothing sold when the count is unknown", () => {
     renderCell(entry({ kind: "sold", evidence: "sale_unmeasured", locationName: "tcgplayer" }));
     expect(screen.getByText("unverified").getAttribute("title")).not.toMatch(/No copy has sold/);
