@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Camera, Clock, EyeOff, ExternalLink, Gavel, Info, LoaderCircle, RefreshCw } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -18,12 +18,6 @@ import { formatDate } from "@/lib/dates";
 import { useTranslation, type TranslationKey } from "@/lib/i18n";
 import { formatJpy, formatUsd } from "@/lib/money";
 import { pokemonVariantLabel } from "@/lib/pokemon-variant";
-import {
-  LoadFailure,
-  SELLER_CONDITION_KEYS,
-  previewURL,
-  type MercariSellerConditionID,
-} from "./MercariDealsView";
 import {
   DEFAULT_MERCARI_FORMAT,
   DEFAULT_MERCARI_LANE,
@@ -44,8 +38,12 @@ import {
   type MercariLeadLane,
   type MercariLeadSort,
 } from "./url-params";
+import { classifyQueryError } from "./use-query";
 
 export type { MercariFeedLane, MercariLeadFormat, MercariLeadLane, MercariLeadSort } from "./url-params";
+// The seller's own condition, as Mercari numbers it: 1 is new and unused, 6
+// poor overall.
+export type MercariSellerConditionID = "1" | "2" | "3" | "4" | "5" | "6";
 export type MercariPhotoState = "unchecked" | "confirmed" | "conflict" | "inconclusive" | "rejected";
 export type MercariLeadAction = "dismissed" | "photo_check_requested";
 export type MercariSourceStatus = "ON_SALE" | "TRADING" | "SOLD_OUT" | "UNKNOWN";
@@ -298,6 +296,15 @@ export const DEFAULT_LEAD_FILTERS: MercariLeadFilters = {
 };
 
 export const SELLER_CONDITION_IDS: readonly MercariSellerConditionID[] = ["1", "2", "3", "4", "5", "6"];
+
+export const SELLER_CONDITION_KEYS: Record<MercariSellerConditionID, TranslationKey> = {
+  "1": "mercari.sellerCondition.1",
+  "2": "mercari.sellerCondition.2",
+  "3": "mercari.sellerCondition.3",
+  "4": "mercari.sellerCondition.4",
+  "5": "mercari.sellerCondition.5",
+  "6": "mercari.sellerCondition.6",
+};
 
 export const PHOTO_STATES: readonly MercariPhotoState[] = ["unchecked", "confirmed", "conflict", "inconclusive", "rejected"];
 
@@ -930,6 +937,78 @@ export const recordMercariLeadAction: MercariLeadActor = async (externalItemId, 
 
 function asError(reason: unknown): Error {
   return reason instanceof Error ? reason : new Error(String(reason));
+}
+
+// Listing and catalog images come through the same-origin image proxy.
+function previewURL(sourceURL: string): string {
+  if (sourceURL.startsWith("data:") || sourceURL.startsWith("/")) return sourceURL;
+  return `/api/proxy-image?url=${encodeURIComponent(sourceURL)}`;
+}
+
+// A failed read, said by its cause: an ended session and a refused operator
+// each get their own way forward, and anything else a retry.
+function LoadFailure({
+  error,
+  title,
+  onRetry,
+}: {
+  error: Error;
+  title: string;
+  onRetry: () => void;
+}) {
+  const { t } = useTranslation();
+  const kind = classifyQueryError(error);
+
+  if (kind === "session-expired") {
+    return (
+      <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert">
+        <p className="font-medium">{t("mercari.sessionExpiredTitle")}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{t("mercari.sessionExpiredBody")}</p>
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+          <a
+            href="/login"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex min-h-11 items-center justify-center rounded-lg border bg-background px-4 text-sm font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:min-h-8"
+          >
+            {t("mercari.signInAgain")}
+          </a>
+          <Button className="min-h-11 sm:min-h-8" variant="outline" onClick={onRetry}>
+            <RefreshCw aria-hidden="true" />
+            {t("mercari.continueAfterSignIn")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (kind === "forbidden") {
+    return (
+      <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert">
+        <p className="font-medium">{t("mercari.operatorRequiredTitle")}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{t("mercari.operatorRequiredBody")}</p>
+        <a
+          href="/login"
+          target="_blank"
+          rel="noreferrer"
+          className="mt-3 inline-flex min-h-11 items-center justify-center rounded-lg border bg-background px-4 text-sm font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:min-h-8"
+        >
+          {t("mercari.signInAsOperator")}
+        </a>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-4" role="alert">
+      <p className="font-medium">{title}</p>
+      <p className="mt-1 break-words text-sm text-muted-foreground">{error.message}</p>
+      <Button className="mt-3 min-h-11 sm:min-h-8" variant="outline" onClick={onRetry}>
+        <RefreshCw aria-hidden="true" />
+        {t("mercari.retry")}
+      </Button>
+    </div>
+  );
 }
 
 // A date or an age reads as one value, so it never breaks across lines.
@@ -1658,8 +1737,8 @@ function LeadCard({
   const { t, language } = useTranslation();
   const [expanded, setExpanded] = useState(false);
 
-  // Listings live in Japan, so times are pinned to JST like the Arrivals and
-  // verified Mercari tabs rather than rendered in the viewer's local zone.
+  // Listings live in Japan, so times are pinned to JST like the Arrivals tab
+  // rather than rendered in the viewer's local zone.
   const dateTime = (value: string | null) => {
     if (value === null) return t("mercari.unknownTime");
     const parsed = new Date(value);
@@ -2166,10 +2245,14 @@ export default function MercariLeadsView({
   loader = loadMercariLeads,
   actor = recordMercariLeadAction,
   groupLoader = loadMercariLeadGroup,
+  headerAside,
 }: {
   loader?: MercariLeadsLoader;
   actor?: MercariLeadActor;
   groupLoader?: MercariLeadGroupLoader;
+  // Shown beside the title, or beneath it where the two do not fit on one
+  // row: the Mercari tab puts the feed's freshness line here.
+  headerAside?: ReactNode;
 }) {
   const { t, language } = useTranslation();
   // Lane and sort are leaf URL params (?lane=, ?sort=) so one lane can be
@@ -2289,9 +2372,12 @@ export default function MercariLeadsView({
   return (
     <section className="mx-auto w-full max-w-6xl min-w-0 space-y-4" aria-labelledby="mercari-leads-title">
       <div className="space-y-1">
-        <h1 id="mercari-leads-title" className="text-xl font-semibold sm:text-2xl">
-          {t("mercariLeads.title")}
-        </h1>
+        <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+          <h1 id="mercari-leads-title" className="text-xl font-semibold sm:text-2xl">
+            {t("mercariLeads.title")}
+          </h1>
+          {headerAside}
+        </div>
         <p className="max-w-3xl text-sm text-muted-foreground">
           {t("mercariLeads.subtitle")}
         </p>

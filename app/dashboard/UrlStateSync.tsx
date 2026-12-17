@@ -8,11 +8,9 @@ import {
   ARRIVALS_REGION_PARAM,
   ARRIVALS_SHOP_PARAM,
   ARRIVALS_WINDOW_PARAM,
-  MERCARI_FEED_PARAM,
   MERCARI_FORMAT_PARAM,
   MERCARI_LANE_PARAM,
   MERCARI_SORT_PARAM,
-  parseMercariFeedParam,
   parseMercariFormatParam,
   parseMercariLaneParam,
   parseMercariSortParam,
@@ -32,9 +30,9 @@ export { readUrlParam, writeUrlParam } from "./url-params";
 //   - popstate re-applies the URL to the contexts.
 // Leaf params are owned by a view (replaceState): the trip tab by
 // TripDashboard, the arrivals shop, region and time window by ArrivalPostsView, the
-// buybacks source by TwitterBuybacksView (also ?shop=), the Mercari feed by
-// MercariTab and its lane, format and sort by MercariLeadsView. Each is
-// carried over unchanged while its selection stays the same and dropped otherwise.
+// buybacks source by TwitterBuybacksView (also ?shop=), the Mercari lane,
+// format and sort by MercariLeadsView. Each is carried over unchanged while
+// its selection stays the same and dropped otherwise.
 const UrlHydratedContext = createContext(false);
 
 /** True once the URL has been applied to the contexts (always false on the server). */
@@ -77,7 +75,7 @@ export default function UrlStateSync({ children }: { children: ReactNode }) {
     const current = new URLSearchParams(window.location.search);
     // A leaf param survives only while the selection it belongs to is unchanged
     // (a game switch, say): the trip tab while the trip stays, the arrivals
-    // shop, region and window and the Mercari feed, lane, format and sort while the view stays.
+    // shop, region and window and the Mercari lane, format and sort while the view stays.
     const sameSelection = activeTripId != null && activeTripId === lastSelection.current;
     const isTrip = activeTripId != null && activeTripId > 0;
     const next = buildDashboardSearch({
@@ -86,7 +84,6 @@ export default function UrlStateSync({ children }: { children: ReactNode }) {
       shop: sameSelection ? parseShopParam(current.get(ARRIVALS_SHOP_PARAM)) : null,
       since: sameSelection ? parseWindowParam(current.get(ARRIVALS_WINDOW_PARAM)) : null,
       regions: sameSelection ? parseRegionsParam(current.get(ARRIVALS_REGION_PARAM)) : [],
-      feed: sameSelection ? parseMercariFeedParam(current.get(MERCARI_FEED_PARAM)) : null,
       lane: sameSelection ? parseMercariLaneParam(current.get(MERCARI_LANE_PARAM)) : null,
       format: sameSelection ? parseMercariFormatParam(current.get(MERCARI_FORMAT_PARAM)) : null,
       sort: sameSelection ? parseMercariSortParam(current.get(MERCARI_SORT_PARAM)) : null,

@@ -3,11 +3,12 @@ import { NextResponse } from "next/server";
 import { parseMercariFeedFreshness } from "@/lib/mercari-freshness";
 import { createClient } from "@/lib/supabase/server";
 
-// How fresh each Mercari feed is (tcg_tracker #3248): one row of the backend
-// function mercari_feed_freshness() (migration 000715), which the estate's
-// chain-down check reads too. SECURITY INVOKER over operator-only tables, so
-// the route asks the operator predicate first and a non-operator gets a clear
-// 403 instead of a row of nulls that would read as "nothing published".
+// How fresh the Mercari Leads feed is (tcg_tracker #3248): one row of the
+// backend function mercari_feed_freshness() (migration 000715), which the
+// estate's chain-down check reads too, answered with the fields the tab reads.
+// SECURITY INVOKER over operator-only tables, so the route asks the operator
+// predicate first and a non-operator gets a clear 403 instead of a row of
+// nulls that would read as "nothing published".
 
 function unavailable() {
   return NextResponse.json({ error: "Mercari freshness is unavailable" }, { status: 500 });

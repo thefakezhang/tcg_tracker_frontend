@@ -1,6 +1,6 @@
 // Leaf query params: sub-state a single view owns inside /dashboard's query
 // string (a trip's ?tab=, the Arrivals ?shop=, ?region= and ?since=, the
-// Buybacks ?shop=, the Mercari ?feed=, ?lane= and ?sort=). The view reads its
+// Buybacks ?shop=, the Mercari ?lane=, ?format= and ?sort=). The view reads its
 // param on mount and writes it in place, with no history entry; UrlStateSync
 // decides whether it survives a view-selection change. This module imports
 // only the import-free region key pattern, so a view can use it without
@@ -86,21 +86,6 @@ export const DEFAULT_ARRIVAL_WINDOW: ArrivalWindow = "48h";
 export function parseWindowParam(value: string | null | undefined): ArrivalWindow | null {
   const trimmed = value?.trim() ?? "";
   return (ARRIVAL_WINDOWS as readonly string[]).includes(trimmed) ? (trimmed as ArrivalWindow) : null;
-}
-
-/** The Mercari view's feed leaf param: `?feed=verified` shows the verified deals; leads, the default, stays out of the URL. */
-export const MERCARI_FEED_PARAM = "feed";
-
-export const MERCARI_FEEDS = ["leads", "verified"] as const;
-export type MercariFeed = (typeof MERCARI_FEEDS)[number];
-
-/** The feed a viewer gets before choosing one. */
-export const DEFAULT_MERCARI_FEED: MercariFeed = "leads";
-
-/** The validated `?feed=` value, or null when absent or not a feed the tab offers. */
-export function parseMercariFeedParam(value: string | null | undefined): MercariFeed | null {
-  const trimmed = value?.trim() ?? "";
-  return (MERCARI_FEEDS as readonly string[]).includes(trimmed) ? (trimmed as MercariFeed) : null;
 }
 
 /** The Mercari leads feed's lane leaf param: one lane at a time, so lanes never mix. */

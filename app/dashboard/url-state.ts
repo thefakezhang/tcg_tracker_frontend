@@ -13,7 +13,6 @@
 //   /dashboard?view=arrivals&region=akihabara,fukuoka the Arrivals view, those regions' posts
 //   /dashboard?view=buybacks&shop=pdg    the Buybacks view, one source's buylist
 //   /dashboard?view=mercari&lane=psa     the Mercari leads feed, PSA lane
-//   /dashboard?view=mercari&feed=verified the Mercari verified deals
 //   /dashboard?view=mercari&format=auction the Mercari leads feed, auctions
 //   /dashboard?trip=4&tab=sales          a trip and its tab
 //   /dashboard?buylist=2                 a buy list
@@ -25,15 +24,12 @@ import {
   ARRIVALS_WINDOW_PARAM,
   type ArrivalWindow,
   BUYBACKS_SHOP_PARAM,
-  MERCARI_FEED_PARAM,
   MERCARI_FORMAT_PARAM,
   MERCARI_LANE_PARAM,
   MERCARI_SORT_PARAM,
-  type MercariFeed,
   type MercariLeadFormat,
   type MercariFeedLane,
   type MercariLeadSort,
-  parseMercariFeedParam,
   parseMercariFormatParam,
   parseMercariLaneParam,
   parseMercariSortParam,
@@ -66,8 +62,6 @@ export interface DashboardUrlState {
   since: ArrivalWindow | null;
   /** Arrivals region keys, sorted, only meaningful when the view is arrivals; All regions is empty. */
   regions: readonly string[];
-  /** Mercari feed (leads or verified), only meaningful when the view is mercari; the default stays out of the URL. */
-  feed: MercariFeed | null;
   /** Mercari leads lane, only meaningful when the view is mercari. */
   lane: MercariFeedLane | null;
   /** Mercari leads format (fixed price or auctions), only meaningful when the view is mercari; the default stays out of the URL. */
@@ -76,7 +70,7 @@ export interface DashboardUrlState {
   sort: MercariLeadSort | null;
 }
 
-const NO_MERCARI = { feed: null, lane: null, format: null, sort: null } as const;
+const NO_MERCARI = { lane: null, format: null, sort: null } as const;
 
 export function parseDashboardSearch(search: string): DashboardUrlState {
   const p = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
@@ -99,7 +93,6 @@ export function parseDashboardSearch(search: string): DashboardUrlState {
         : buybacks ? parseShopParam(p.get(BUYBACKS_SHOP_PARAM)) : null,
       since: arrivals ? parseWindowParam(p.get(ARRIVALS_WINDOW_PARAM)) : null,
       regions: arrivals ? parseRegionsParam(p.get(ARRIVALS_REGION_PARAM)) : [],
-      feed: mercari ? parseMercariFeedParam(p.get(MERCARI_FEED_PARAM)) : null,
       lane: mercari ? parseMercariLaneParam(p.get(MERCARI_LANE_PARAM)) : null,
       format: mercari ? parseMercariFormatParam(p.get(MERCARI_FORMAT_PARAM)) : null,
       sort: mercari ? parseMercariSortParam(p.get(MERCARI_SORT_PARAM)) : null,
@@ -129,7 +122,6 @@ export function buildDashboardSearch(state: DashboardUrlState): string {
       }
       if (view.slug === BUYBACKS_VIEW_SLUG && state.shop) p.set(BUYBACKS_SHOP_PARAM, state.shop);
       if (view.slug === MERCARI_VIEW_SLUG) {
-        if (state.feed) p.set(MERCARI_FEED_PARAM, state.feed);
         if (state.lane) p.set(MERCARI_LANE_PARAM, state.lane);
         if (state.format) p.set(MERCARI_FORMAT_PARAM, state.format);
         if (state.sort) p.set(MERCARI_SORT_PARAM, state.sort);

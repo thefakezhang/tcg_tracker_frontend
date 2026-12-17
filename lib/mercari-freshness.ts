@@ -1,4 +1,4 @@
-// How fresh each Mercari feed is (tcg_tracker #3248), shared by the
+// How fresh the Mercari Leads feed is (tcg_tracker #3248), shared by the
 // /api/mercari-freshness route, which validates the backend's answer, and the
 // Mercari tab, which shows it.
 //
@@ -10,6 +10,10 @@
 // delivering. Through both outages (#3156, five days; #3195, four days) the
 // Leads feed looked ordinary while it aged out; this is what makes that
 // visible on the page.
+//
+// The function also answers deal_published_at, the newest publication of the
+// Verified feed the tab held until 2026-12-16. The function is unchanged, the
+// tab no longer reads that feed, and the parser leaves the field unread.
 
 export type MercariFeedFreshness = {
   // The newest lead-scan publication. Its time alone never says a scan
@@ -24,8 +28,6 @@ export type MercariFeedFreshness = {
   status_recheck_queued_rows: number | null;
   // The newest on-sale confirmation the re-check lane wrote.
   status_confirmed_at: string | null;
-  // The newest publication of the photo-verified deal feed.
-  deal_published_at: string | null;
 };
 
 // Both limits are report-mercari-chain.sh's defaults
@@ -34,15 +36,10 @@ export type MercariFeedFreshness = {
 // of two hours or more on record was a stop. Change both places together.
 export const MERCARI_FRESHNESS_LIMIT_MINUTES = 120;
 
-// A verified deal is "fresh" for 24 hours in mercari_published_deals_v
-// (backend 000596); a publication older than that reads amber.
-export const VERIFIED_FRESH_HOURS = 24;
-
 const TIMESTAMP_FIELDS = [
   "lead_published_at",
   "lead_scan_at",
   "status_confirmed_at",
-  "deal_published_at",
 ] as const;
 
 function timestamp(value: unknown, field: string): string | null {
@@ -94,9 +91,4 @@ export function leadFreshness(freshness: MercariFeedFreshness, now: number): Lea
     return { state: "rechecks_stalled", queued, confirmedAt: freshness.status_confirmed_at };
   }
   return { state: "delivering" };
-}
-
-export function verifiedIsStale(freshness: MercariFeedFreshness, now: number): boolean {
-  return freshness.deal_published_at !== null
-    && now - Date.parse(freshness.deal_published_at) > VERIFIED_FRESH_HOURS * 3_600_000;
 }
