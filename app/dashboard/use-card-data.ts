@@ -405,6 +405,11 @@ export interface PriceEntry {
   // not trust this" and "last sold on this day, this many copies".
   lastSaleDate?: string | null;
   qty30d?: number | null;
+  // The sales the exit price rests on and the window they fall in (backend
+  // 000716, #3270): 130point's n and window, or a TCGplayer exit's copies sold
+  // in 30 days. Shown beside the exit with lastSaleDate.
+  saleCount?: number | null;
+  saleWindowDays?: number | null;
   // The interquartile spread of the comps this price is the median of, in the
   // same currency as `price`. Both set or both null - one alone cannot draw a
   // bar, and the database CHECK enforces that pairing. Null for any source
@@ -569,6 +574,8 @@ export interface SummaryRow {
   best_buy_evidence: ExitEvidence | null;
   best_buy_last_sale_date: string | null;
   best_buy_qty_30d: number | null;
+  best_buy_sale_count?: number | null;
+  best_buy_sale_window_days?: number | null;
   best_buy_p25: number | null;
   best_buy_p75: number | null;
   best_sell_price: number | null;
@@ -606,6 +613,8 @@ export function summaryRowToCardRow(row: SummaryRow, cardDefKey: string): CardRo
           evidence: row.best_buy_evidence ?? null,
           lastSaleDate: row.best_buy_last_sale_date ?? null,
           qty30d: row.best_buy_qty_30d ?? null,
+          saleCount: row.best_buy_sale_count ?? null,
+          saleWindowDays: row.best_buy_sale_window_days ?? null,
           p25: row.best_buy_p25 ?? null,
           p75: row.best_buy_p75 ?? null,
         }

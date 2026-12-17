@@ -70,3 +70,36 @@ describe("PriceCell price-kind marker", () => {
     expect(screen.getByText("—")).toBeTruthy();
   });
 });
+
+describe("PriceCell exit evidence (#3270)", () => {
+  it("marks a condition-stepped exit and says what it is", () => {
+    renderCell(entry({ kind: "sold", evidence: "sale_condition_stepped", locationName: "130point" }));
+    const marker = screen.getByText("MP step");
+    expect(marker.getAttribute("title")).toMatch(/moderately-played step/i);
+  });
+
+  it("shows the sales an exit rests on, with the window and the newest sale", () => {
+    renderCell(entry({
+      kind: "sold", evidence: "sale_measured", locationName: "130point",
+      saleCount: 9, saleWindowDays: 45, lastSaleDate: "2026-12-01",
+    }));
+    const line = screen.getByText(/^9 sold · 45d · last /);
+    expect(line.className).toMatch(/text-muted-foreground/);
+    expect(line.getAttribute("title")).toMatch(/9 in its 45-day window/);
+  });
+
+  it("shows a thin exit in amber rather than hiding it", () => {
+    renderCell(entry({
+      kind: "sold", evidence: "sale_measured", locationName: "130point",
+      saleCount: 2, saleWindowDays: 90, lastSaleDate: null,
+    }));
+    const line = screen.getByText("2 sold · 90d");
+    expect(line.className).toMatch(/text-amber-600/);
+    expect(line.getAttribute("title")).toMatch(/^Thin/);
+  });
+
+  it("shows nothing for an exit with no published count", () => {
+    renderCell(entry({ kind: "sold", evidence: "sale_measured", locationName: "130point", lastSaleDate: "2026-12-01" }));
+    expect(screen.queryByText(/ sold · /)).toBeNull();
+  });
+});

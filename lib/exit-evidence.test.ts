@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   exitEvidenceDetail,
   exitEvidenceMarkerKey,
+  exitEvidenceTitleKey,
   exitIsMeasured,
+  exitSaleEvidence,
   isExitEvidence,
   MEASURED_EXIT_EVIDENCE,
 } from "./exit-evidence";
@@ -17,6 +19,7 @@ describe("exitIsMeasured", () => {
   // available for that card, but it is not grounds for a decision.
   it("rejects an unmeasured sale, an estimate and an unclassified row", () => {
     expect(exitIsMeasured("sale_unmeasured")).toBe(false);
+    expect(exitIsMeasured("sale_condition_stepped")).toBe(false);
     expect(exitIsMeasured("estimate")).toBe(false);
     expect(exitIsMeasured("unclassified")).toBe(false);
   });
@@ -39,6 +42,7 @@ describe("exitIsMeasured", () => {
 describe("isExitEvidence", () => {
   it("guards the enum", () => {
     expect(isExitEvidence("sale_measured")).toBe(true);
+    expect(isExitEvidence("sale_condition_stepped")).toBe(true);
     expect(isExitEvidence("sold")).toBe(false);
     expect(isExitEvidence(null)).toBe(false);
     expect(isExitEvidence(7)).toBe(false);
@@ -48,8 +52,9 @@ describe("isExitEvidence", () => {
 describe("exitEvidenceMarkerKey", () => {
   // Only the unmeasured case is marked. A badge on 243,002 of 321,281 rows
   // saying "this one is fine" trains the eye to ignore badges.
-  it("marks only an unmeasured sale", () => {
+  it("marks only an unmeasured sale and a condition-stepped one", () => {
     expect(exitEvidenceMarkerKey("sale_unmeasured")).toBe("exitEvidence.unmeasured");
+    expect(exitEvidenceMarkerKey("sale_condition_stepped")).toBe("exitEvidence.stepped");
     expect(exitEvidenceMarkerKey("bid")).toBeNull();
     expect(exitEvidenceMarkerKey("sale_measured")).toBeNull();
     expect(exitEvidenceMarkerKey("estimate")).toBeNull();
@@ -83,5 +88,43 @@ describe("exitEvidenceDetail", () => {
   it("has nothing to add for a measured exit", () => {
     expect(exitEvidenceDetail("sale_measured", "2026-10-09", 40)).toBeNull();
     expect(exitEvidenceDetail("bid", null, null)).toBeNull();
+  });
+});
+
+describe("exitEvidenceTitleKey", () => {
+  it("explains each marked exit and nothing else", () => {
+    expect(exitEvidenceTitleKey("sale_unmeasured")).toBe("exitEvidence.unmeasured.title");
+    expect(exitEvidenceTitleKey("sale_condition_stepped")).toBe("exitEvidence.stepped.title");
+    expect(exitEvidenceTitleKey("sale_measured")).toBeNull();
+    expect(exitEvidenceTitleKey(null)).toBeNull();
+  });
+});
+
+describe("exitSaleEvidence", () => {
+  it("carries the count, window and newest sale", () => {
+    expect(exitSaleEvidence(9, 45, "2026-12-01")).toEqual({
+      count: 9,
+      windowDays: 45,
+      lastSaleDate: "2026-12-01",
+      thin: false,
+    });
+  });
+
+  // The backend's thin rule (000716): n <= 3, or a 180-day window.
+  it("flags a two-sale median and a 180-day window as thin", () => {
+    expect(exitSaleEvidence(2, 90, "2026-11-20")?.thin).toBe(true);
+    expect(exitSaleEvidence(3, 45, null)?.thin).toBe(true);
+    expect(exitSaleEvidence(8, 180, "2026-08-02")?.thin).toBe(true);
+    expect(exitSaleEvidence(4, 90, "2026-11-20")?.thin).toBe(false);
+  });
+
+  it("shows nothing without both a count and a window", () => {
+    expect(exitSaleEvidence(null, 45, "2026-12-01")).toBeNull();
+    expect(exitSaleEvidence(5, null, "2026-12-01")).toBeNull();
+    expect(exitSaleEvidence(undefined, undefined, undefined)).toBeNull();
+  });
+
+  it("keeps a zero count, which is a statement", () => {
+    expect(exitSaleEvidence(0, 30, null)).toEqual({ count: 0, windowDays: 30, lastSaleDate: null, thin: true });
   });
 });
