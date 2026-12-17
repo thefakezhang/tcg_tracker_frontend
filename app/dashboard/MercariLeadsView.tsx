@@ -238,7 +238,7 @@ export type MercariLead = {
   // source's Near Mint value of the card (null for a source that does not
   // price it), and the two 90-day sales counts (null when only one source
   // prices the card). All null off a priced raw row and on a row a publisher
-  // before v23 wrote.
+  // before v24 wrote.
   value_cross_check: MercariCrossCheck | null;
   cross_check_ebay_usd: number | null;
   cross_check_ebay_sales: number | null;
@@ -1350,7 +1350,7 @@ function ageClass(hours: number): string {
 // is none to show. The two values are the card's Near Mint values, so the
 // line is read against nm_value_usd, never the ladder's stepped value.
 // The backend relates the cross-check columns only to each other, because a
-// publisher before v23 rewrites a row without them; so the line is shown
+// publisher before v24 rewrites a row without them; so the line is shown
 // only while it still describes the row's value: a priced raw row whose Near
 // Mint value is the lower of the two on a disagreement, and one of the
 // values present otherwise.
