@@ -118,6 +118,11 @@ const BASE: MercariLead = {
   slab_grading_business_days_min: 50,
   slab_grading_business_days_max: 60,
   on_sale_confirmed_at: null,
+  value_cross_check: null,
+  cross_check_ebay_usd: null,
+  cross_check_ebay_sales: null,
+  cross_check_tcgplayer_usd: null,
+  cross_check_tcgplayer_sales: null,
   group: { rows: 1, listings: 1, askMin: 109000, askMax: 109000, memberIds: ["m10425422029"] },
 };
 

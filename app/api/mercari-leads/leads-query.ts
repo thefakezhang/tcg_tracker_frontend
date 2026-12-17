@@ -234,6 +234,15 @@ export const LEAD_COLUMNS = [
   // the listing still on sale since the scan's observation. Selecting it
   // before 000658 is applied is a 400 from PostgREST, so this ships after it.
   "on_sale_confirmed_at",
+  // Appended by backend 000718 (#3284): the source cross-check of a raw
+  // lead's card, eBay against TCGplayer, with the two Near Mint values and the
+  // two 90-day sales counts. Selecting them before 000718 is applied is a 400
+  // from PostgREST, so this ships after it.
+  "value_cross_check",
+  "cross_check_ebay_usd",
+  "cross_check_ebay_sales",
+  "cross_check_tcgplayer_usd",
+  "cross_check_tcgplayer_sales",
 ].join(", ");
 
 function isOneOf<T extends string>(values: readonly T[], value: string): value is T {

@@ -7,6 +7,7 @@ import { LanguageProvider } from "./LanguageContext";
 import MercariLeadsView, {
   DEFAULT_LEAD_FILTERS,
   MercariLeadsRequestError,
+  crossCheckNote,
   parseMercariLeads,
   setAge,
   slabGradeText,
@@ -116,6 +117,11 @@ const RAW: MercariLead = {
   slab_grading_business_days_min: null,
   slab_grading_business_days_max: null,
   on_sale_confirmed_at: null,
+  value_cross_check: null,
+  cross_check_ebay_usd: null,
+  cross_check_ebay_sales: null,
+  cross_check_tcgplayer_usd: null,
+  cross_check_tcgplayer_sales: null,
   group: null,
 };
 
@@ -2030,5 +2036,132 @@ describe("MercariLeadsView status re-checks (#2774)", () => {
       .toThrow("Invalid Mercari lead on-sale confirmation");
     expect(() => parseMercariLeads([{ ...RAW, on_sale_confirmed_at: "yesterday" }]))
       .toThrow("Invalid Mercari lead timestamp: on_sale_confirmed_at");
+  });
+});
+
+// The source cross-check (backend 000718, #3284): eBay's and TCGplayer's Near
+// Mint values of a raw lead's card, compared when both have good data.
+describe("MercariLeadsView source cross-check (#3284)", () => {
+  // RAW is valued from eBay at $120 Near Mint.
+  const AGREE = {
+    value_cross_check: "agree", cross_check_ebay_usd: 120, cross_check_ebay_sales: 12,
+    cross_check_tcgplayer_usd: 110, cross_check_tcgplayer_sales: 8,
+  } as const;
+  const DISAGREE = {
+    value_cross_check: "disagree", cross_check_ebay_usd: 120, cross_check_ebay_sales: 7,
+    cross_check_tcgplayer_usd: 200, cross_check_tcgplayer_sales: 3,
+  } as const;
+
+  it("marks a lead whose two sources agree, with both values and both counts", async () => {
+    view(vi.fn(async () => page([{ ...RAW, ...AGREE }])));
+    const line = within(await onlyCard()).getByTestId("mercari-lead-cross-check");
+    expect(line.textContent).toBe(
+      "Cross-checked: eBay $120.00 (12 sales) and TCGplayer $110.00 (8 sold) agree within 35% at Near Mint, over 90 days",
+    );
+    expect(line.getAttribute("data-cross-check")).toBe("agree");
+    expect(line.className).toContain("text-muted-foreground");
+  });
+
+  it("flags a lead whose two sources disagree, in amber, and says it is priced on the lower", async () => {
+    view(vi.fn(async () => page([{ ...RAW, ...DISAGREE }])));
+    const card = await onlyCard();
+    const line = within(card).getByTestId("mercari-lead-cross-check");
+    expect(line.textContent).toBe(
+      "Sources disagree: eBay $120.00 (7 sales) against TCGplayer $200.00 (3 sold) at Near Mint, over 90 days; priced on the lower",
+    );
+    expect(line.getAttribute("data-cross-check")).toBe("disagree");
+    expect(line.className).toContain("text-amber-800");
+    // The value shown is the lower of the two.
+    expect(card.textContent).toContain("$120.00 · Provisional eBay value, from raw sales");
+  });
+
+  it("compares the Near Mint values on a lead priced at a ladder step", async () => {
+    view(vi.fn(async () => page([{
+      ...LADDER_MID, value_cross_check: "disagree", cross_check_ebay_usd: 160, cross_check_ebay_sales: 25,
+      cross_check_tcgplayer_usd: 112.39, cross_check_tcgplayer_sales: 14,
+    }])));
+    const card = await onlyCard();
+    expect(within(card).getByTestId("mercari-lead-nm-value").textContent).toBe("Near Mint $112.39");
+    expect(within(card).getByTestId("mercari-lead-cross-check").textContent).toBe(
+      "Sources disagree: eBay $160.00 (25 sales) against TCGplayer $112.39 (14 sold) at Near Mint, over 90 days; priced on the lower",
+    );
+  });
+
+  it("says why a lead is not cross-checked: too few sales, or one source alone", async () => {
+    const cases = [
+      [{ value_cross_check: "not_checked", cross_check_ebay_usd: 120, cross_check_ebay_sales: 4,
+        cross_check_tcgplayer_usd: 300, cross_check_tcgplayer_sales: 2 },
+      "Not cross-checked: too few sales in 90 days to compare eBay (4) with TCGplayer (2)", "thin"],
+      [{ value_cross_check: "not_checked", cross_check_ebay_usd: 120 },
+        "Not cross-checked: only eBay prices this card", "ebay_only"],
+      [{ value_cross_check: "not_checked", cross_check_tcgplayer_usd: 120, value_basis: "tcgplayer_market_v0", value_window_days: 30 },
+        "Not cross-checked: only TCGplayer prices this card", "tcgplayer_only"],
+    ] as const;
+    for (const [fields, text, kind] of cases) {
+      const { unmount } = view(vi.fn(async () => page([{ ...RAW, ...fields }])));
+      const line = within(await onlyCard()).getByTestId("mercari-lead-cross-check");
+      expect(line.textContent).toBe(text);
+      expect(line.getAttribute("data-cross-check")).toBe(kind);
+      expect(line.className).toContain("text-muted-foreground");
+      unmount();
+    }
+  });
+
+  it("shows no line on a row with no cross-check, a PSA lead or an unpriced one", async () => {
+    for (const lead of [RAW, PSA10, UNPRICED]) {
+      const { unmount } = view(vi.fn(async () => page([lead])));
+      expect(within(await onlyCard()).queryByTestId("mercari-lead-cross-check")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("shows no line that no longer describes the row's value (a row an older publisher rewrote)", () => {
+    // Flagged as priced on the lower, yet valued at the higher: stale.
+    expect(crossCheckNote({ ...RAW, ...DISAGREE, value_usd: 200, nm_value_usd: 200 })).toBeNull();
+    // Marked as agreeing on values the row no longer carries.
+    expect(crossCheckNote({ ...RAW, ...AGREE, value_usd: 95, nm_value_usd: 95 })).toBeNull();
+    // A cross-check left on a row that is no longer a priced raw row.
+    expect(crossCheckNote({ ...UNPRICED, ...AGREE })).toBeNull();
+    expect(crossCheckNote({ ...PSA10, ...AGREE })).toBeNull();
+    // The same columns on the row they describe.
+    expect(crossCheckNote({ ...RAW, ...DISAGREE })).toEqual({
+      kind: "disagree", ebayUsd: 120, ebaySales: 7, tcgplayerUsd: 200, tcgplayerSales: 3,
+    });
+    expect(crossCheckNote({ ...RAW, ...AGREE, value_usd: 110, nm_value_usd: 110 })?.kind).toBe("agree");
+  });
+
+  it("reads the five columns and refuses a cross-check the backend could not have written", () => {
+    const parsed = parseMercariLeads([{ ...RAW, ...DISAGREE }])[0];
+    expect(parsed.value_cross_check).toBe("disagree");
+    expect([parsed.cross_check_ebay_usd, parsed.cross_check_ebay_sales,
+      parsed.cross_check_tcgplayer_usd, parsed.cross_check_tcgplayer_sales]).toEqual([120, 7, 200, 3]);
+    // A row from before backend 000718 names none of the columns.
+    const {
+      value_cross_check: _state, cross_check_ebay_usd: _ebay, cross_check_ebay_sales: _ebaySales,
+      cross_check_tcgplayer_usd: _tcgplayer, cross_check_tcgplayer_sales: _tcgplayerSales, ...before
+    } = RAW;
+    expect(parseMercariLeads([before])[0].value_cross_check).toBeNull();
+    for (const fields of [
+      { value_cross_check: "checked", cross_check_ebay_usd: 120 },
+      { cross_check_ebay_usd: 120 },
+      { ...DISAGREE, cross_check_tcgplayer_usd: null },
+      { ...DISAGREE, cross_check_tcgplayer_sales: null },
+      { ...AGREE, cross_check_ebay_sales: 0 },
+      { ...AGREE, cross_check_ebay_usd: 0 },
+      { value_cross_check: "not_checked" },
+      { value_cross_check: "not_checked", cross_check_ebay_usd: 120, cross_check_ebay_sales: 4 },
+      { value_cross_check: "not_checked", cross_check_ebay_usd: 120, cross_check_tcgplayer_usd: 300 },
+      { ...AGREE, cross_check_ebay_sales: 2.5 },
+    ]) {
+      expect(() => parseMercariLeads([{ ...RAW, ...fields }]), JSON.stringify(fields)).toThrow("Invalid Mercari lead");
+    }
+  });
+
+  it("words a disagreement in Japanese", async () => {
+    window.localStorage.setItem("language", "ja");
+    view(vi.fn(async () => page([{ ...RAW, ...DISAGREE }])));
+    expect(within(await onlyCard()).getByTestId("mercari-lead-cross-check").textContent).toBe(
+      "情報源が不一致：eBay $120.00（成約 7 件）に対し TCGplayer $200.00（販売 3 枚）、美品の価値、過去90日。低い方で評価",
+    );
   });
 });
