@@ -25,7 +25,9 @@ import {
   JP_DEAL_BUILD_COLS_V2,
   JP_DEAL_COLS,
   JP_DEAL_COLS_V2,
+  JP_DEAL_COLS_V3,
   JP_DEAL_HOLD_COLS,
+  LIST_ESTIMATE_FLOOR,
   STALE_US_LISTING_HOURS,
   TCGPLAYER_FLOOR_USD,
   cardKingdomWording,
@@ -35,12 +37,14 @@ import {
   filterDeals,
   filterHolds,
   hasV3Columns,
+  hasV4Columns,
   isFastSupply,
   isMissingSchema,
   isNewDeal,
   isStaleBuild,
   isStaleRead,
   isStaleUsListing,
+  listPriceOf,
   safeListingUrl,
   shopSummaries,
   splitExitProfit,
@@ -52,6 +56,7 @@ import {
   type JpDealCkNote,
   type JpDealHoldReason,
   type JpDealHoldRow,
+  type JpDealListPrice,
   type JpDealRow,
   type JpDealSort,
   type JpDealTcgplayerGap,
@@ -63,19 +68,21 @@ type Translate = ReturnType<typeof useTranslation>["t"];
 const AMBER = "text-amber-600 dark:text-amber-400";
 const LINE_KEY = ["card_id", "location_id", "condition_id"];
 
-// The Japan shop deals list (backend #3200; rules trip6-v3, backend #3272):
+// The Japan shop deals list (backend #3200; rules trip6-v3, backend #3272;
+// trip6-v4, the TCGplayer exit capped at the price the copies would be listed
+// at, backend #3394):
 // Near Mint asks at the twelve Japanese MTG shops we read that clear a US
 // exit, rebuilt twice a day by the build-mtg-jp-deals job (backend
 // docs/mtg_jp_shop_deals.md). Every number is the backend's.
 //
 // The newest build row is read first and then that build's lines by id, so a
 // build landing mid-read cannot mix two lists. The build's rules version
-// picks the column lists: the page names a 000720 column, and reads the holds
-// view, only for a build that could not exist without that migration, so it
-// works against the database before and after it. If the database refuses
-// those columns all the same (the migration rolled back under a kept
-// trip6-v3 build), the build is read again with the older lists and shown as
-// an older build, with a note.
+// picks the column lists: the page names a 000720 or 000726 column, and reads
+// the holds view, only for a build that could not exist without that
+// migration, so it works against the database before and after it. If the
+// database refuses those columns all the same (a migration rolled back under
+// a kept build), the build is read again with the older lists and shown as an
+// older build, with a note.
 export default function JapanShopDealsView() {
   const { t, language } = useTranslation();
   const [shop, setShop] = useState<string | null>(null);
@@ -123,19 +130,23 @@ export default function JapanShopDealsView() {
     }
     const readLines = (cols: string) =>
       selectAll<JpDealRow>(() => supabase.from("mtg_jp_shop_deals_v").select(cols).eq("build_id", buildId), LINE_KEY);
-    let rows: JpDealRow[];
-    if (v3) {
+    // The newest list the build's rules version allows first; a list the
+    // database refuses steps down to the next older one.
+    const lists = v3 ? (hasV4Columns(build.rules_version) ? [JP_DEAL_COLS, JP_DEAL_COLS_V3] : [JP_DEAL_COLS_V3]) : [];
+    lists.push(JP_DEAL_COLS_V2);
+    let rows: JpDealRow[] = [];
+    let cols = lists[0];
+    for (const [i, list] of lists.entries()) {
+      cols = list;
       try {
-        rows = await readLines(JP_DEAL_COLS);
+        rows = await readLines(list);
+        break;
       } catch (e) {
-        if (!isMissingSchema(e)) throw e;
-        v3 = false;
+        if (!isMissingSchema(e) || i === lists.length - 1) throw e;
         schemaBehind = true;
-        rows = await readLines(JP_DEAL_COLS_V2);
       }
-    } else {
-      rows = await readLines(JP_DEAL_COLS_V2);
     }
+    if (cols === JP_DEAL_COLS_V2) v3 = false;
     // The held-back asks are a side list: a failed read is tried again, then
     // said in a note with a Retry, and never blanks the deals. This function
     // resolves either way, so the query hook's own retry never sees it.
@@ -300,11 +311,12 @@ export default function JapanShopDealsView() {
 
           <p className="text-xs text-muted-foreground" data-testid="jp-deals-rules">
             {hasV3Columns(build.rules_version)
-              ? t("jpDeals.rulesNoteV3", {
+              ? t(hasV4Columns(build.rules_version) ? "jpDeals.rulesNoteV4" : "jpDeals.rulesNoteV3", {
                   keep: cardKingdomWording().keepPct,
                   bidLoss: cardKingdomWording().bidLossPct,
                   grading: cardKingdomWording().gradingPct,
                   postage: formatUsd(CK_POSTAGE_PER_COPY_USD),
+                  floor: Math.round(LIST_ESTIMATE_FLOOR * 100),
                 })
               : t("jpDeals.rulesNote")}
           </p>
@@ -462,7 +474,7 @@ const ANCHOR_LABEL: Record<JpDealAnchorSource, TranslationKey> = {
   manapool_sold: "jpDeals.anchorManapool",
 };
 
-const GAP_LABEL: Record<Exclude<JpDealTcgplayerGap, "under_floor" | "stale_sale">, TranslationKey> = {
+const GAP_LABEL: Record<Exclude<JpDealTcgplayerGap, "under_floor" | "stale_sale" | "no_live_ask">, TranslationKey> = {
   thin_sales: "jpDeals.gapThinSales",
   no_sale_30d: "jpDeals.gapNoSale30d",
   no_price: "jpDeals.gapNoPrice",
@@ -475,9 +487,12 @@ function gapSentence(row: JpDealRow, t: Translate, language: string): string | n
   const gap = row.tcgplayer_gap;
   if (!gap) return null;
   if (gap === "under_floor") {
-    return row.anchor_usd != null && row.tcgplayer_net_usd != null
+    // The net is of the anchor capped at the list price (trip6-v4), so the
+    // price quoted beside it is that exit.
+    const exitUsd = row.tcgplayer_exit_usd ?? row.anchor_usd;
+    return exitUsd != null && row.tcgplayer_net_usd != null
       ? t("jpDeals.gapUnderFloor", {
-          anchor: formatUsd(row.anchor_usd),
+          anchor: formatUsd(exitUsd),
           net: formatUsd(row.tcgplayer_net_usd),
           floor: formatUsdWhole(TCGPLAYER_FLOOR_USD),
         })
@@ -488,7 +503,15 @@ function gapSentence(row: JpDealRow, t: Translate, language: string): string | n
       ? t("jpDeals.gapStaleSale", { date: formatDate(row.anchor_last_sale, language) })
       : t("jpDeals.gapStaleSaleNoDate");
   }
+  if (gap === "no_live_ask") return t("jpDeals.gapNoLiveAsk", { hours: STALE_US_LISTING_HOURS });
   return t(GAP_LABEL[gap] ?? "jpDeals.gapUnknown");
+}
+
+// Why the copies would be listed at a line's list price, in words.
+function listReason(list: Exclude<JpDealListPrice, { kind: "none" }>, t: Translate): string {
+  return list.basis === "estimate_floor" && list.estimate != null
+    ? t("jpDeals.listFloor", { pct: Math.round(LIST_ESTIMATE_FLOOR * 100), estimate: formatUsd(list.estimate) })
+    : t("jpDeals.listCheapest");
 }
 
 // The Card Kingdom sentence of a line. A conflicting or unchecked bid is named
@@ -545,6 +568,9 @@ function DealRow({ row, v3, stale, cardCopies }: { row: JpDealRow; v3: boolean; 
   // Built only when the line has a sold anchor: a Card Kingdom line may have none.
   const anchorKey = row.anchor_source ? ANCHOR_LABEL[row.anchor_source] : undefined;
   const anchorText = anchorKey ? t(anchorKey, { days: String(row.anchor_window_days ?? "") }) : null;
+  // The price the copies would be listed at (trip6-v4), and why.
+  const list = listPriceOf(row);
+  const listWhy = list.kind === "none" ? null : listReason(list, t);
   const sales = row.sales_60d != null ? t("jpDeals.sales60d", { n: String(row.sales_60d) }) : null;
   const copiesTitle = t(row.available_quantity != null ? "jpDeals.copiesTitleStock" : "jpDeals.copiesTitle", {
     cap: String(row.copy_cap),
@@ -602,9 +628,10 @@ function DealRow({ row, v3, stale, cardCopies }: { row: JpDealRow; v3: boolean; 
   // value and its source and, on an older build, the 60-day sales (a newer
   // build shows those with the days of supply).
   const anchorTitle = anchorText && row.anchor_usd != null ? `${anchorText}: ${formatUsd(row.anchor_usd)}` : null;
+  const listTitle = list.kind === "none" ? null : t("jpDeals.listTitle", { list: formatUsd(list.list), why: listWhy ?? "" });
   const profitTitle = exit === "cardkingdom"
     ? ckFull ?? undefined
-    : [anchorTitle, v3 ? null : sales].filter(Boolean).join(" · ") || undefined;
+    : [list.kind === "binds" ? listTitle : null, anchorTitle, v3 ? null : sales].filter(Boolean).join(" · ") || undefined;
 
   const shopBlock = (
     <>
@@ -730,10 +757,23 @@ function DealRow({ row, v3, stale, cardCopies }: { row: JpDealRow; v3: boolean; 
         <TableCell className="hidden text-right align-top tabular-nums @[40rem]:table-cell" data-testid="jp-deals-us-value">
           {gap ? (
             <span className={cn(NOTE, "text-sm text-foreground")}>{gap}</span>
+          ) : list.kind === "binds" ? (
+            // The copies would list under what they sold for: the list price
+            // is the US value, and the sold value it caps is said under it.
+            <>
+              <span data-testid="jp-deals-list-price">{formatUsd(list.list)}</span>
+              <span className={NOTE}>{t("jpDeals.listBinds", { why: listWhy ?? "" })}</span>
+              {anchorTitle && <span className={NOTE} data-testid="jp-deals-list-sold">{t("jpDeals.listSold", { sold: anchorTitle })}</span>}
+            </>
           ) : row.anchor_usd != null ? (
             <>
               {formatUsd(row.anchor_usd)}
               {anchorText && <span className={NOTE}>{anchorText}</span>}
+              {list.kind === "above" && (
+                <span className={NOTE} title={listWhy ?? undefined} data-testid="jp-deals-list-price">
+                  {t("jpDeals.listAbove", { list: formatUsd(list.list) })}
+                </span>
+              )}
             </>
           ) : null}
           {ckFull && <span className={NOTE}>{ckFull}</span>}

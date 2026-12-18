@@ -11,6 +11,7 @@ import {
   JP_DEAL_BUILD_COLS_V2,
   JP_DEAL_COLS,
   JP_DEAL_COLS_V2,
+  JP_DEAL_COLS_V3,
   JP_DEAL_HOLD_COLS,
   type JpDealBuildRow,
   type JpDealHoldRow,
@@ -32,6 +33,8 @@ const db: {
   before000720: boolean;
   // Only the lines view lacks the newer columns.
   linesBefore000720: boolean;
+  // Before migration 000726: the lines view refuses the trip6-v4 columns.
+  before000726: boolean;
   // The lines read fails this way.
   linesError: DbError | null;
   // The build row's second read (its Card Kingdom totals) fails this way.
@@ -40,7 +43,7 @@ const db: {
   holdsFailures: number;
   holdsError: DbError;
 } = {
-  build: null, lines: [], holds: [], before000720: false, linesBefore000720: false, linesError: null, buildRereadError: null,
+  build: null, lines: [], holds: [], before000720: false, linesBefore000720: false, before000726: false, linesError: null, buildRereadError: null,
   holdsFailures: 0, holdsError: { code: "57014", message: "canceling statement due to statement timeout" },
 };
 const reads: { table: string; select: string }[] = [];
@@ -48,6 +51,8 @@ const reads: { table: string; select: string }[] = [];
 const NEW_COLS = [...JP_DEAL_COLS.split(","), ...JP_DEAL_BUILD_COLS.split(",")]
   .filter((c) => !JP_DEAL_COLS_V2.split(",").includes(c) && !JP_DEAL_BUILD_COLS_V2.split(",").includes(c));
 const refused = (select: string) => select.split(",").find((c) => NEW_COLS.includes(c));
+const V4_COLS = JP_DEAL_COLS.split(",").filter((c) => !JP_DEAL_COLS_V3.split(",").includes(c));
+const refusedBefore000726 = (select: string) => select.split(",").find((c) => V4_COLS.includes(c));
 
 // Only the selected columns come back, as from PostgREST.
 const pick = (rows: object[], select: string) => {
@@ -72,7 +77,7 @@ function respond(table: string, select: string): { rows: unknown[]; error: DbErr
     return { rows: db.build ? [db.build] : [], error: null };
   }
   if (table === "mtg_jp_shop_deals_v") {
-    const unknown = db.linesBefore000720 ? refused(select) : undefined;
+    const unknown = db.linesBefore000720 ? refused(select) : db.before000726 ? refusedBefore000726(select) : undefined;
     if (unknown) return { rows: [], error: { code: "42703", message: `column mtg_jp_shop_deals_v.${unknown} does not exist` } };
     return { rows: db.lines, error: db.linesError };
   }
@@ -295,7 +300,7 @@ const holdsReads = () => reads.filter((r) => r.table === "mtg_jp_shop_deal_holds
 beforeEach(() => {
   reads.length = 0;
   Object.assign(db, {
-    build: null, lines: [], holds: [], before000720: false, linesBefore000720: false, linesError: null, buildRereadError: null,
+    build: null, lines: [], holds: [], before000720: false, linesBefore000720: false, before000726: false, linesError: null, buildRereadError: null,
     holdsFailures: 0, holdsError: { code: "57014", message: "canceling statement due to statement timeout" },
   });
   window.localStorage.clear();
@@ -371,7 +376,7 @@ describe("JapanShopDealsView on a trip6-v3 build the database no longer has colu
     expect(reads).toEqual([
       { table: "mtg_jp_shop_deal_builds", select: JP_DEAL_BUILD_COLS_V2 },
       { table: "mtg_jp_shop_deal_builds", select: JP_DEAL_BUILD_COLS },
-      { table: "mtg_jp_shop_deals_v", select: JP_DEAL_COLS },
+      { table: "mtg_jp_shop_deals_v", select: JP_DEAL_COLS_V3 },
       { table: "mtg_jp_shop_deals_v", select: JP_DEAL_COLS_V2 },
     ]);
     expect(screen.queryByRole("alert")).toBeNull();
@@ -405,7 +410,7 @@ describe("JapanShopDealsView on a trip6-v3 build the database no longer has colu
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByRole("button", { name: "Retry" })).toBeTruthy();
     expect(screen.queryByTestId("jp-deals-table")).toBeNull();
-    expect(reads.filter((r) => r.table === "mtg_jp_shop_deals_v").map((r) => r.select)).toEqual([JP_DEAL_COLS]);
+    expect(reads.filter((r) => r.table === "mtg_jp_shop_deals_v").map((r) => r.select)).toEqual([JP_DEAL_COLS_V3]);
   });
 });
 
@@ -422,7 +427,7 @@ describe("JapanShopDealsView on a trip6-v3 build", () => {
     expect(reads).toEqual([
       { table: "mtg_jp_shop_deal_builds", select: JP_DEAL_BUILD_COLS_V2 },
       { table: "mtg_jp_shop_deal_builds", select: JP_DEAL_BUILD_COLS },
-      { table: "mtg_jp_shop_deals_v", select: JP_DEAL_COLS },
+      { table: "mtg_jp_shop_deals_v", select: JP_DEAL_COLS_V3 },
       { table: "mtg_jp_shop_deal_holds_v", select: JP_DEAL_HOLD_COLS },
     ]);
   });
@@ -648,5 +653,156 @@ describe("JapanShopDealsView in Japanese on a schema it no longer has", () => {
     db.lines = [v2Line({})];
     show();
     await waitFor(() => expect(screen.getByTestId("jp-deals-schema-behind").textContent).toMatch(/旧形式で表示しています/));
+  });
+});
+
+// A trip6-v4 TCGplayer line: the line above, with the price its copies would
+// list at. Every figure is made up.
+function v4Line(over: Partial<JpDealRow>): JpDealRow {
+  return v3Line({
+    tcgplayer_list_usd: 50.01,
+    tcgplayer_list_basis: "cheapest",
+    tcgplayer_list_binds: false,
+    tcgplayer_sales_estimate_usd: null,
+    tcgplayer_exit_usd: 44,
+    ...over,
+  });
+}
+
+// The copies would list a cent under a cheaper copy: the list price is the exit.
+const CAPPED = v4Line({
+  card_id: 4,
+  name: "MIRRORED TOLLKEEPER",
+  set_code: "TSC",
+  card_number: "12",
+  tcgplayer_list_usd: 30,
+  tcgplayer_list_binds: true,
+  tcgplayer_exit_usd: 30,
+  tcgplayer_net_usd: 20.86,
+  net_usd: 20.86,
+  profit_usd: 11.26,
+});
+
+// The copies would list at the floor of the sales estimate, over the cheapest copy.
+const FLOORED = v4Line({
+  card_id: 5,
+  name: "GLASSWING SCOUT",
+  set_code: "TSC",
+  card_number: "40",
+  tcgplayer_list_usd: 36,
+  tcgplayer_list_basis: "estimate_floor",
+  tcgplayer_list_binds: true,
+  tcgplayer_sales_estimate_usd: 40,
+  tcgplayer_exit_usd: 36,
+});
+
+// No TCGplayer listing read recently: Card Kingdom carries the card beside its anchor.
+const NO_LIVE_ASK = v4Line({
+  card_id: 6,
+  name: "QUIET LANTERN",
+  set_code: "TSD",
+  card_number: "7",
+  exit_channel: "cardkingdom",
+  tcgplayer_gap: "no_live_ask",
+  tcgplayer_list_usd: null,
+  tcgplayer_list_basis: null,
+  tcgplayer_list_binds: null,
+  tcgplayer_net_usd: 13.24,
+  tcgplayer_exit_usd: 20,
+  anchor_usd: 20,
+  cardkingdom_bid_usd: 30,
+  cardkingdom_qty_buying: 1,
+  cardkingdom_net_usd: 23.95,
+  cardkingdom_profit_usd: 14.35,
+  cardkingdom_over_tcgplayer_usd: 10.71,
+  net_usd: 23.95,
+  profit_usd: 14.35,
+});
+
+describe("JapanShopDealsView on a trip6-v4 build", () => {
+  beforeEach(() => {
+    db.build = build({ rules_version: "trip6-v4" });
+    db.lines = [v4Line({}), CAPPED, FLOORED, NO_LIVE_ASK];
+    db.holds = [hold({})];
+  });
+
+  it("reads the lines with the 000726 columns", async () => {
+    show();
+    await screen.findByTestId("jp-deals-table");
+    expect(reads).toEqual([
+      { table: "mtg_jp_shop_deal_builds", select: JP_DEAL_BUILD_COLS_V2 },
+      { table: "mtg_jp_shop_deal_builds", select: JP_DEAL_BUILD_COLS },
+      { table: "mtg_jp_shop_deals_v", select: JP_DEAL_COLS },
+      { table: "mtg_jp_shop_deal_holds_v", select: JP_DEAL_HOLD_COLS },
+    ]);
+    expect(screen.queryByTestId("jp-deals-schema-behind")).toBeNull();
+  });
+
+  it("shows the list price as the US value where it is under what the card sold for", async () => {
+    show();
+    await screen.findByTestId("jp-deals-table");
+    const capped = lineOf("MIRRORED TOLLKEEPER");
+    expect(within(capped).getByTestId("jp-deals-us-value").textContent).toBe(
+      "$30.00the price they would list at: a cent under the cheapest TCGplayer copyunder what it sold for (TCGplayer sold, 14-day median: $44.00)"
+      + "Card Kingdom bids $30.00 for 4 and nets $23.95 a copy",
+    );
+    expect(within(capped).getByTestId("jp-deals-profit").getAttribute("title")).toBe(
+      "Would list at $30.00: a cent under the cheapest TCGplayer copy · TCGplayer sold, 14-day median: $44.00",
+    );
+    const floored = lineOf("GLASSWING SCOUT");
+    expect(within(floored).getByTestId("jp-deals-list-price").textContent).toBe("$36.00");
+    expect(within(floored).getByTestId("jp-deals-us-value").textContent).toContain(
+      "the price they would list at: 90% of the $40.00 sales estimate, above the cheapest TCGplayer copy",
+    );
+  });
+
+  it("shows the list price beside the anchor where it is above it", async () => {
+    show();
+    await screen.findByTestId("jp-deals-table");
+    const line = lineOf("QUILLBACK HERALD");
+    expect(within(line).getByTestId("jp-deals-us-value").textContent).toBe(
+      "$44.00TCGplayer sold, 14-day medianwould list at $50.01Card Kingdom bids $30.00 for 4 and nets $23.95 a copy",
+    );
+    expect(within(line).getByTestId("jp-deals-list-price").getAttribute("title")).toBe("a cent under the cheapest TCGplayer copy");
+    expect(within(line).getByTestId("jp-deals-profit").getAttribute("title")).toBe("TCGplayer sold, 14-day median: $44.00");
+  });
+
+  it("says why TCGplayer is not an exit when no listing was read", async () => {
+    show();
+    await screen.findByTestId("jp-deals-table");
+    const line = lineOf("QUIET LANTERN");
+    expect(within(line).getByTestId("jp-deals-us-value").textContent).toContain(
+      "no TCGplayer listing read in the last 36 hours, so no price to list the copies at",
+    );
+    expect(within(line).queryByTestId("jp-deals-list-price")).toBeNull();
+    expect(within(line).getByTestId("jp-deals-badge-ck")).toBeTruthy();
+  });
+
+  it("describes the capped exit in the rules note", async () => {
+    show();
+    await screen.findByTestId("jp-deals-table");
+    expect(screen.getByTestId("jp-deals-rules").textContent).toContain(
+      "On TCGplayer the US value is the lower of what the card sold for and the price the copies would list at (a cent under the cheapest TCGplayer copy, never under 90% of the sales estimate)",
+    );
+  });
+
+  // Migration 000726 rolled back under a kept trip6-v4 build: read as a
+  // trip6-v3 build, with the note, and the holds still read.
+  it("reads the lines with the trip6-v3 list when the database refuses the 000726 columns", async () => {
+    db.before000726 = true;
+    show();
+    await screen.findByTestId("jp-deals-table");
+    expect(reads.map((r) => [r.table, r.select])).toEqual([
+      ["mtg_jp_shop_deal_builds", JP_DEAL_BUILD_COLS_V2],
+      ["mtg_jp_shop_deal_builds", JP_DEAL_BUILD_COLS],
+      ["mtg_jp_shop_deals_v", JP_DEAL_COLS],
+      ["mtg_jp_shop_deals_v", JP_DEAL_COLS_V3],
+      ["mtg_jp_shop_deal_holds_v", JP_DEAL_HOLD_COLS],
+    ]);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByTestId("jp-deals-schema-behind")).toBeTruthy();
+    expect(screen.queryByTestId("jp-deals-list-price")).toBeNull();
+    // The rules note still describes the rules the build was made under.
+    expect(screen.getByTestId("jp-deals-rules").textContent).toContain("On TCGplayer the US value is the lower of what the card sold for");
   });
 });

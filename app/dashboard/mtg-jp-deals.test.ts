@@ -11,7 +11,9 @@ import {
   JP_DEAL_BUILD_COLS_V2,
   JP_DEAL_COLS,
   JP_DEAL_COLS_V2,
+  JP_DEAL_COLS_V3,
   JP_DEAL_HOLD_COLS,
+  LIST_ESTIMATE_FLOOR,
   NEW_WINDOW_HOURS,
   STALE_BUILD_HOURS,
   STALE_READ_HOURS,
@@ -24,12 +26,14 @@ import {
   filterDeals,
   filterHolds,
   hasV3Columns,
+  hasV4Columns,
   isFastSupply,
   isMissingSchema,
   isNewDeal,
   isStaleBuild,
   isStaleRead,
   isStaleUsListing,
+  listPriceOf,
   safeListingUrl,
   shopSummaries,
   splitExitProfit,
@@ -140,23 +144,37 @@ describe("the column lists", () => {
   });
   it("reads a trip6-v3 build, and any later one, with the 000720 columns", () => {
     expect(hasV3Columns("trip6-v3")).toBe(true);
+    expect(hasV3Columns("trip6-v4")).toBe(true);
     expect(hasV3Columns("rules-v9")).toBe(true);
-    const added = JP_DEAL_COLS.split(",").filter((c) => !JP_DEAL_COLS_V2.split(",").includes(c));
+    const added = JP_DEAL_COLS_V3.split(",").filter((c) => !JP_DEAL_COLS_V2.split(",").includes(c));
     expect(added).toEqual([
       "exit_channel", "tcgplayer_net_usd", "tcgplayer_gap", "cardkingdom_bid_usd", "cardkingdom_qty_buying",
       "cardkingdom_bid_at", "cardkingdom_url", "cardkingdom_net_usd", "cardkingdom_check",
       "cardkingdom_profit_usd", "cardkingdom_over_tcgplayer_usd", "us_low_ask_usd", "cardkingdom_over_us_low",
       "us_listing_read_at", "held_qty", "us_supply_qty", "us_days_of_supply", "identity_basis",
     ]);
-    expect(JP_DEAL_COLS.startsWith(`${JP_DEAL_COLS_V2},`)).toBe(true);
+    expect(JP_DEAL_COLS_V3.startsWith(`${JP_DEAL_COLS_V2},`)).toBe(true);
     expect(JP_DEAL_BUILD_COLS).toBe(
       `${JP_DEAL_BUILD_COLS_V2},cardkingdom_lines,cardkingdom_copies,cardkingdom_cost_jpy,cardkingdom_profit_usd`,
     );
+  });
+  it("reads a trip6-v4 build, and any later one, with the 000726 columns", () => {
+    for (const older of ["trip6-v1", "trip6-v2", "trip6-v3"]) expect(hasV4Columns(older)).toBe(false);
+    expect(hasV4Columns("trip6-v4")).toBe(true);
+    expect(hasV4Columns("rules-v9")).toBe(true);
+    expect(JP_DEAL_COLS.startsWith(`${JP_DEAL_COLS_V3},`)).toBe(true);
+    expect(JP_DEAL_COLS.split(",").filter((c) => !JP_DEAL_COLS_V3.split(",").includes(c))).toEqual([
+      "tcgplayer_list_usd", "tcgplayer_list_basis", "tcgplayer_list_binds", "tcgplayer_sales_estimate_usd",
+      "tcgplayer_exit_usd",
+    ]);
   });
   it("falls back to the old lists when the version is missing", () => {
     expect(hasV3Columns(null)).toBe(false);
     expect(hasV3Columns(undefined)).toBe(false);
     expect(hasV3Columns("")).toBe(false);
+    expect(hasV4Columns(null)).toBe(false);
+    expect(hasV4Columns(undefined)).toBe(false);
+    expect(hasV4Columns("")).toBe(false);
   });
   it("names the holds view's columns", () => {
     expect(JP_DEAL_HOLD_COLS.split(",")).toEqual([
@@ -411,6 +429,17 @@ describe("ckNote", () => {
     }));
     expect(note).toEqual({ kind: "exit_under_floor", tcgplayerNet: 2.21, anchor: 3.8, cardkingdomNet: 3.38 });
   });
+  it("names the capped exit, not the anchor, beside a capped net under the floor", () => {
+    const note = ckNote(ckExit({
+      tcgplayer_gap: "under_floor", anchor_usd: 4.4, tcgplayer_exit_usd: 3.8, tcgplayer_net_usd: 2.21,
+      cardkingdom_net_usd: 3.38, cardkingdom_over_tcgplayer_usd: 1.17,
+    }));
+    expect(note).toEqual({ kind: "exit_under_floor", tcgplayerNet: 2.21, anchor: 3.8, cardkingdomNet: 3.38 });
+  });
+  it("carries the gap when no TCGplayer listing was read, beside an anchor", () => {
+    const note = ckNote(ckExit({ tcgplayer_gap: "no_live_ask", anchor_usd: 20, tcgplayer_net_usd: 13.24 }));
+    expect(note).toEqual({ kind: "exit_only", gap: "no_live_ask" });
+  });
   it("carries the gap when Card Kingdom is the only exit", () => {
     for (const gap of ["stale_sale", "thin_sales", "no_sale_30d", "no_price"] as const) {
       const note = ckNote(ckExit({ tcgplayer_gap: gap, anchor_usd: null, anchor_source: null, tcgplayer_net_usd: null, cardkingdom_over_tcgplayer_usd: null }));
@@ -465,5 +494,29 @@ describe("filterHolds", () => {
     expect(filterHolds(holds, { shop: "bigweb", search: "" }).map((h) => h.card_id)).toEqual([2]);
     expect(filterHolds(holds, { shop: null, search: " tse " }).map((h) => h.card_id)).toEqual([3]);
     expect(holds.map((h) => h.card_id)).toEqual([1, 2, 3]);
+  });
+});
+
+describe("listPriceOf", () => {
+  it("says nothing when the line carries no list price", () => {
+    expect(listPriceOf({})).toEqual({ kind: "none" });
+    expect(listPriceOf({ tcgplayer_list_usd: null, tcgplayer_list_binds: null })).toEqual({ kind: "none" });
+    expect(listPriceOf({ tcgplayer_list_usd: 12.34, tcgplayer_list_binds: null })).toEqual({ kind: "none" });
+  });
+  it("reads a list price under the anchor as the exit", () => {
+    expect(listPriceOf({ tcgplayer_list_usd: 12.34, tcgplayer_list_basis: "cheapest", tcgplayer_list_binds: true })).toEqual({
+      kind: "binds", list: 12.34, basis: "cheapest", estimate: null,
+    });
+    expect(listPriceOf({
+      tcgplayer_list_usd: 18, tcgplayer_list_basis: "estimate_floor", tcgplayer_list_binds: true, tcgplayer_sales_estimate_usd: 20,
+    })).toEqual({ kind: "binds", list: 18, basis: "estimate_floor", estimate: 20 });
+  });
+  it("reads a list price over the anchor as shown beside it", () => {
+    expect(listPriceOf({ tcgplayer_list_usd: 50.01, tcgplayer_list_basis: "cheapest", tcgplayer_list_binds: false })).toEqual({
+      kind: "above", list: 50.01, basis: "cheapest", estimate: null,
+    });
+  });
+  it("quotes the backend's floor", () => {
+    expect(LIST_ESTIMATE_FLOOR).toBe(0.9);
   });
 });

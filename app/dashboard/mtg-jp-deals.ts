@@ -1,6 +1,8 @@
 // Shaping for the Japan shop deals view (backend #3200, migration 000711;
 // rules trip6-v3 with held stock, days of supply and the Card Kingdom exit,
-// backend #3272, migration 000720).
+// backend #3272, migration 000720; rules trip6-v4, the TCGplayer exit capped
+// at the price the copies would be listed at, backend #3394, migration
+// 000726).
 //
 // The backend job build-mtg-jp-deals writes one build twice a day: Near Mint
 // asks at the twelve Japanese MTG shops we read that clear a US exit, under
@@ -17,8 +19,14 @@ export type JpDealAnchorSource =
 // Where a line is expected to sell. Builds before trip6-v3 had one exit.
 export type JpDealExit = "tcgplayer" | "cardkingdom";
 
-// Why TCGplayer is not an exit for a card, null when it is one.
-export type JpDealTcgplayerGap = "under_floor" | "stale_sale" | "thin_sales" | "no_sale_30d" | "no_price";
+// Why TCGplayer is not an exit for a card, null when it is one. no_live_ask
+// (trip6-v4): no TCGplayer listing of the card was read recently, so there is
+// no price to list the copies at.
+export type JpDealTcgplayerGap = "under_floor" | "stale_sale" | "thin_sales" | "no_sale_30d" | "no_price" | "no_live_ask";
+
+// Which rule set a line's TCGplayer list price (trip6-v4): a cent under the
+// cheapest TCGplayer copy, or the floor at a share of the sales estimate.
+export type JpDealListBasis = "cheapest" | "estimate_floor";
 
 // Card Kingdom's bid against the card's own US price. Only "ok" can be an exit
 // or carry a profit figure.
@@ -96,6 +104,20 @@ export interface JpDealRow {
   us_supply_qty?: number | null;
   us_days_of_supply?: number | null;
   identity_basis?: JpDealIdentityBasis | null;
+
+  // The columns below exist from migration 000726 on (rules trip6-v4) and are
+  // selected only for a build whose rules version has them (hasV4Columns).
+  // The price the copies would be listed at on TCGplayer, null with no anchor
+  // or no recent listing read; whether it is under the anchor, and so is the
+  // price tcgplayer_net_usd is the net of; and the sales estimate its floor
+  // came from.
+  tcgplayer_list_usd?: number | null;
+  tcgplayer_list_basis?: JpDealListBasis | null;
+  tcgplayer_list_binds?: boolean | null;
+  tcgplayer_sales_estimate_usd?: number | null;
+  // The price tcgplayer_net_usd is the net of: the list price where it bound,
+  // else the anchor.
+  tcgplayer_exit_usd?: number | null;
 }
 
 // The column list of mtg_jp_shop_deals_v before migration 000720. Never add to
@@ -109,8 +131,9 @@ export const JP_DEAL_COLS_V2 = [
   "copy_cap", "sales_60d", "sell_through_60d", "japan_exclusive", "first_seen_at", "rechecked_at",
 ].join(",");
 
-// The view's columns from migration 000720 on (rules trip6-v3).
-export const JP_DEAL_COLS = [
+// The view's columns from migration 000720 on (rules trip6-v3). Never add to
+// it either: it is what a trip6-v3 build is read with.
+export const JP_DEAL_COLS_V3 = [
   JP_DEAL_COLS_V2,
   "exit_channel", "tcgplayer_net_usd", "tcgplayer_gap", "cardkingdom_bid_usd", "cardkingdom_qty_buying",
   "cardkingdom_bid_at", "cardkingdom_url", "cardkingdom_net_usd", "cardkingdom_check",
@@ -118,17 +141,33 @@ export const JP_DEAL_COLS = [
   "us_listing_read_at", "held_qty", "us_supply_qty", "us_days_of_supply", "identity_basis",
 ].join(",");
 
-// The rules versions written before migration 000720. A trip6-v3 build can
-// only exist after it (its INSERT names the new columns), so choosing the
-// column lists by the build's rules version means the page never names a
-// column the database lacks, and can ship before the backend does.
+// The view's columns from migration 000726 on (rules trip6-v4).
+export const JP_DEAL_COLS = [
+  JP_DEAL_COLS_V3,
+  "tcgplayer_list_usd", "tcgplayer_list_basis", "tcgplayer_list_binds", "tcgplayer_sales_estimate_usd",
+  "tcgplayer_exit_usd",
+].join(",");
+
+// The rules versions written before migration 000720, and before 000726. A
+// build of a later version can only exist after its migration (its INSERT
+// names the new columns), so choosing the column lists by the build's rules
+// version means the page never names a column the database lacks, and can
+// ship before the backend does.
 const RULES_BEFORE_000720: ReadonlySet<string> = new Set(["trip6-v1", "trip6-v2"]);
+const RULES_BEFORE_000726: ReadonlySet<string> = new Set([...RULES_BEFORE_000720, "trip6-v3"]);
 
 // True when a build of this rules version carries the 000720 columns, its
-// Card Kingdom totals and its holds: its lines are read with JP_DEAL_COLS and
-// its row with JP_DEAL_BUILD_COLS, an older build's with the _V2 lists.
+// Card Kingdom totals and its holds: its lines are read with JP_DEAL_COLS_V3
+// or later and its row with JP_DEAL_BUILD_COLS, an older build's with the _V2
+// lists.
 export function hasV3Columns(rulesVersion: string | null | undefined): boolean {
   return !!rulesVersion && !RULES_BEFORE_000720.has(rulesVersion);
+}
+
+// True when a build of this rules version carries the 000726 columns, the
+// TCGplayer list price: its lines are read with JP_DEAL_COLS.
+export function hasV4Columns(rulesVersion: string | null | undefined): boolean {
+  return !!rulesVersion && !RULES_BEFORE_000726.has(rulesVersion);
 }
 
 // What PostgREST answers when a read names a column or a relation the
@@ -265,6 +304,8 @@ export const CK_POSTAGE_PER_COPY_USD = 0.35; // postage a copy
 export const CK_MAX_BID_OVER_US = 1.5; // a bid above this multiple of the US price is a conflict
 export const CK_MAX_BID_AGE_HOURS = 36; // a bid older than this at the build is not read
 export const TCGPLAYER_FLOOR_USD = 5; // the marketplace floor under which TCGplayer is not an exit
+// The backend's trip6-v4 constants the wording quotes (internal/mtgjpdeals/listprice.go).
+export const LIST_ESTIMATE_FLOOR = 0.9; // the list price is never under this share of the sales estimate
 
 // A build's profit as the summary prints it: the total, and its two exits
 // apart, in whole dollars. The TCGplayer part is the rounded total less the
@@ -318,6 +359,28 @@ export function isStaleBuild(builtAt: string, now: number = Date.now()): boolean
 
 export function isStaleUsListing(readAt: string | null | undefined, builtAt: string): boolean {
   return !!readAt && hoursBetween(readAt, builtAt) > STALE_US_LISTING_HOURS;
+}
+
+// What a line says about its TCGplayer list price (trip6-v4). "binds": the
+// copies would be listed under the sold anchor, so the list price is the
+// exit; "above": the anchor stands, and the list price is shown beside it.
+// "none": no list price (a build before trip6-v4, no anchor, or no recent
+// listing read).
+export type JpDealListPrice =
+  | { kind: "none" }
+  | { kind: "binds" | "above"; list: number; basis: JpDealListBasis; estimate: number | null };
+
+export function listPriceOf(
+  row: Pick<JpDealRow, "tcgplayer_list_usd" | "tcgplayer_list_basis" | "tcgplayer_list_binds" | "tcgplayer_sales_estimate_usd">,
+): JpDealListPrice {
+  const list = row.tcgplayer_list_usd;
+  if (list == null || row.tcgplayer_list_binds == null) return { kind: "none" };
+  return {
+    kind: row.tcgplayer_list_binds ? "binds" : "above",
+    list,
+    basis: row.tcgplayer_list_basis === "estimate_floor" ? "estimate_floor" : "cheapest",
+    estimate: row.tcgplayer_sales_estimate_usd ?? null,
+  };
 }
 
 // A line's exit. A build before trip6-v3 had one, and its rows carry no column.
@@ -388,8 +451,11 @@ export function ckNote(row: JpDealRow, cardCopies: number = row.copies): JpDealC
   const over = row.cardkingdom_over_tcgplayer_usd ?? (tcgNet != null ? cents(ckNet - tcgNet) : null);
 
   if (dealExit(row) === "cardkingdom") {
-    if (row.tcgplayer_gap === "under_floor" && tcgNet != null && row.anchor_usd != null) {
-      return { kind: "exit_under_floor", tcgplayerNet: tcgNet, anchor: row.anchor_usd, cardkingdomNet: ckNet };
+    // The TCGplayer net is of the anchor capped at the list price (trip6-v4),
+    // so the price named beside it is that exit.
+    const exitUsd = row.tcgplayer_exit_usd ?? row.anchor_usd;
+    if (row.tcgplayer_gap === "under_floor" && tcgNet != null && exitUsd != null) {
+      return { kind: "exit_under_floor", tcgplayerNet: tcgNet, anchor: exitUsd, cardkingdomNet: ckNet };
     }
     if (row.tcgplayer_gap != null || tcgNet == null) return { kind: "exit_only", gap: row.tcgplayer_gap ?? null };
     // The plan rule gives a tie to TCGplayer, so a Card Kingdom line on a card
