@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  SHIPMENT_STATUSES, actionCall, actionDate, canEditContents, checkShipmentCost, costDraftFrom,
+  SHIPMENT_STATUSES, actionCall, actionDate, automaticCostDescription, canEditContents, checkShipmentCost, costDraftFrom,
   filterShipments, parseShipmentSummary, shipmentActions,
   type ShipmentAction, type ShipmentCostDraft, type ShipmentStatus, type ShipmentSummary,
 } from "./shipment-model";
@@ -61,7 +61,7 @@ describe("the shipment list", () => {
   });
 });
 
-const draft = (patch: Partial<ShipmentCostDraft>): ShipmentCostDraft => ({ ...costDraftFrom(null), ...patch });
+const draft = (patch: Partial<ShipmentCostDraft>): ShipmentCostDraft => ({ ...costDraftFrom(null, 4), ...patch });
 
 describe("hand-entered shipment costs", () => {
   it("sends a USD cost with rate 1 implied and a blank date left to the backend", () => {
@@ -99,13 +99,29 @@ describe("hand-entered shipment costs", () => {
     expect(checkShipmentCost(draft({ amount: "3", incurredAt: "2026-01-03" }), "update").ok).toBe(true);
   });
 
-  it("starts an edit from the stored row", () => {
-    expect(costDraftFrom({
-      expense_id: 1, category: "Brokerage", description: "Brokerage - shipment 4", incurred_at: "2026-01-03",
-      orig_currency: "JPY", amount_orig: 1600, fx_rate_used: 0.0067, amount_usd: 10.72, notes: null,
-    })).toEqual({
-      category: "brokerage", amount: "1600", currency: "JPY", fxRate: "0.0067", incurredAt: "2026-01-03",
-      description: "Brokerage - shipment 4", notes: "",
+  const stored = {
+    expense_id: 1, category: "partner_fee", description: "Partner Fee - shipment 4", incurred_at: "2026-01-03",
+    orig_currency: "JPY", amount_orig: 1600, fx_rate_used: 0.0067, amount_usd: 10.72, notes: null,
+  };
+
+  it("starts an edit from the stored row, leaving the backend's own description blank", () => {
+    // Blank, so changing the category gets that category's description.
+    expect(costDraftFrom(stored, 4)).toEqual({
+      category: "partner_fee", amount: "1600", currency: "JPY", fxRate: "0.0067", incurredAt: "2026-01-03",
+      description: "", notes: "",
     });
+    expect(checkShipmentCost({ ...costDraftFrom(stored, 4), category: "duties" }, "update").ok
+      && (checkShipmentCost({ ...costDraftFrom(stored, 4), category: "duties" }, "update") as { args: Record<string, unknown> }).args.p_description).toBeNull();
+  });
+
+  it("keeps a description the operator wrote", () => {
+    expect(costDraftFrom({ ...stored, description: "Counter receipt" }, 4).description).toBe("Counter receipt");
+    // Another shipment's automatic text is not this one's.
+    expect(costDraftFrom(stored, 5).description).toBe("Partner Fee - shipment 4");
+  });
+
+  it("matches the backend's initcap wording", () => {
+    expect(automaticCostDescription("postage", 12)).toBe("Postage - shipment 12");
+    expect(automaticCostDescription("partner_fee", 12)).toBe("Partner Fee - shipment 12");
   });
 });

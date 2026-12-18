@@ -29,7 +29,7 @@ This page describes the screens that read and write it.
 - No estimated costs. A cost is what the receipt says; a cost in another currency needs the rate it was paid at, and the form never fills that rate in (today's market rate is shown beside it for reference only).
 - No tracking-number lookups.
 - No partner money (backend #3342), no channel reporting (#3343) and no capitalized shipment costs (#3353).
-- No change to the loaded cost the lot and sales views show: they still add the trip's travel share only. The shipment share is in `landed_overhead_alloc_v` and `sales_ledger_trip_overhead_v.shipment_overhead_alloc_usd`, for a later change.
+- No shipment share in the loaded cost the lot and sales views show: they still add the trip's travel share only. The lot workspace now sums a line's rows in `trip_overhead_alloc_v`, which has one per trip since 000723 (a line bought on one trip and hand-carried home on another's shipment is in both pools). The shipment share is in `landed_overhead_alloc_v` and `sales_ledger_trip_overhead_v.shipment_overhead_alloc_usd`, for a later change.
 - No inventory location filter or home-only listing quantity on the Inventory page yet; the Lots page carries the location filter.
 - No new routes: both pages are views in the existing registry (`views.tsx`), like every other top-level view.
 
@@ -42,7 +42,7 @@ Every write goes through the backend's RPCs; the four new tables grant the brows
 | surface | reads | writes |
 |---|---|---|
 | Lots page | `acquisition_lots`, `lot_line_location_summary_v` (both paged) | through the lot workspace |
-| lot dialog | `trips`, `stock_places` | `acquisition_lots` insert or update, `set_lot_origin` |
+| lot dialog | `trips`, `stock_places` | one `acquisition_lots` insert or update, both arrival columns in it |
 | lot workspace | as before, plus `lot_line_location_summary_v` and `shipment_summary_v` for one lot | as before |
 | Shipments list | `shipment_summary_v` (paged) | `create_shipment`, `update_shipment` |
 | shipment detail | `shipment_items`, the three line tables and their catalogs, `acquisition_lots` | `mark_shipment_sent`, `receive_shipment`, `set_shipment_status`, `set_shipment_item`, `remove_lot_from_shipment` |
@@ -65,16 +65,40 @@ Every write goes through the backend's RPCs; the four new tables grant the brows
 | choice | `trip_id` | `origin_place_id` |
 |---|---|---|
 | On a trip | the trip | NULL (home) |
-| Via a partner | NULL | the partner's place, through `set_lot_origin` |
+| Via a partner | NULL | the partner's place |
 | Already here | NULL | NULL |
 
-The choices are exclusive: partner stock that later rides home on a trip does so as a hand-carried shipment, not by putting the lot on the trip.
+Choosing a partner clears the trip: partner stock that later rides home on a trip does so as a hand-carried shipment, not by putting the lot on the trip.
+The backend also allows a lot with both (bought on a trip and left with the partner to ship).
+Such a lot reads "Via the partner, bought on the trip", stays on its trip page, and keeps its trip when only its partner changes.
+`chooseArrival` (`lot-arrival.ts`) decides what each press gives. It prefers what is already chosen, then the lot's own stored trip or partner, and only then a default (the trip page's trip, the newest open trip, the only partner).
+So toggling away and back never moves a lot to another trip.
 A new lot from a trip page starts on that trip; on the Lots page nothing is preselected, so the operator always chooses.
 A new lot's currency follows the choice: a trip follows the leg (import in yen, export in dollars), a partner follows the partner's region, and stock already here is in dollars.
-An edit that leaves the arrival unchanged does not write `trip_id`, so changing a shop label never rewrites how a lot arrived.
-`set_lot_origin` runs before the row update, because it refuses a lot whose lines a shipment carries and then nothing else should change.
-If a new lot's origin cannot be set, the lot already exists at home; the dialog stays open on it so Save retries the origin instead of creating a second lot.
-Saving a lot from a trip page that now arrives another way takes it off that trip's list, and the page says so and links to it on the Lots page.
+
+**One write.**
+Both columns go into the same insert or update as the rest of the lot, so a refused write changes nothing.
+They used to be two writes, `set_lot_origin` and then the update, and a refused update (a POS draft's trigger refuses any trip change) left the new origin with the old trip.
+The direct write is safe here:
+- `authenticated` holds INSERT and UPDATE on the column.
+- The origin guard trigger runs on it as on the RPC: an explicit home id is stored as NULL, and a lot whose lines a shipment carries cannot change origin.
+- `set_lot_origin`'s own checks are for finalized buyer-float and POS lots, whose triggers refuse any column change anyway, and the dialog only creates lots and edits drafts.
+
+An edit that leaves the arrival unchanged writes neither column, so changing a shop label never rewrites how a lot arrived.
+
+**The rate.**
+A rate is never assumed. A dollar lot's rate is 1; another currency takes the lot's own rate when an edit returns to it, else the live market rate, else it is left blank to be entered.
+A blank rate (which used to fall back to 1) and a non-dollar lot at rate 1 are refused.
+
+**A save, then a refresh.**
+The save is done when its write returns: a create switches the dialog to that lot at once, so a second Save edits it instead of inserting another.
+Refreshing the page after the save is a separate step.
+If it fails, the dialog says the lot is saved and the page could not refresh, and Save retries the refresh.
+Saving a lot from a trip page whose trip is now another, or none, takes it off that trip's list, and the page says so and links to it on the Lots page.
+
+**Deleting a trip.**
+A shipment hand-carried on a trip holds it (`shipments.trip_id` is `ON DELETE RESTRICT`).
+The trip page says so instead of navigating away as if the trip were gone, which is what it did when `deleteTrip` swallowed the refusal.
 
 ### Location
 
@@ -126,5 +150,7 @@ The trip Expenses tab and the general Expenses view both read `shipment_id IS NU
 
 - `shipment-model.test.ts`, `lot-location.test.ts`, `lot-arrival.test.ts` and `lots-view-model.test.ts` pin the pure rules: the status moves against the backend's table, cost checks, location sums and filters, availability, and the backend's refusal wording.
 - `ShipmentsView.test.tsx` drives the page through the real Supabase client with a mocked transport: opening a shipment, marking it sent, editing contents, entering a cost without and then with its rate, finalize first, and a conflict.
-- `LotManager.test.tsx` covers creating a partner's lot (no trip, then `set_lot_origin`) and both delete refusals; `ExpensesTab.test.tsx` pins the `shipment_id IS NULL` filter.
+- `LotDialog.test.tsx` covers one insert when the refresh after a create fails, the origin and trip in one write, toggling back to the lot's own trip, a lot with both a trip and a partner, and a rate that is cleared rather than carried over.
+- `LotManager.test.tsx` covers creating a partner's lot, a lot with both columns staying on its trip page, both delete refusals, a stale single-lot read, and a line in two trips' overhead pools.
+- `ExpensesTab.test.tsx` pins the `shipment_id IS NULL` filter, and `TripContext.test.tsx` that a refused trip delete reaches the caller.
 - `npm run test:e2e:sourcing` renders both pages at `app/e2e/sourcing`, beside the real sidebar and inside the dashboard's main pane, at 360, 390, 768 and 1280 pixels, in English and (at 390) Japanese, from made-up data, and checks that no page or dialog scrolls sideways.

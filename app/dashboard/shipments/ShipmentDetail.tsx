@@ -236,7 +236,11 @@ export default function ShipmentDetail({ shipment, onChanged }: { shipment: Ship
             </Button>
           )}
         </div>
-        {!editable && <p className="text-xs text-muted-foreground">{t("shipments.contentsLocked")}</p>}
+        {!editable && (
+          <p className="text-xs text-muted-foreground">
+            {t(shipment.status === "lost" ? "shipments.contentsLockedLost" : "shipments.contentsLocked")}
+          </p>
+        )}
         {contents.error && <QueryError error={contents.error} onRetry={contents.retry} />}
         {contents.isLoading && <p role="status" className="text-xs text-muted-foreground">{t("common.loading")}</p>}
         {contentsError && (

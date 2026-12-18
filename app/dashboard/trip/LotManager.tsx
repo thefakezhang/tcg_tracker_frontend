@@ -60,7 +60,7 @@ import { placeName, useStockPlaces } from "../shipments/use-stock-places";
 import { parseShipmentDeleteBlock } from "../shipments/lot-location";
 import LotDialog from "./LotDialog";
 import LotLocationStrip from "./LotLocationStrip";
-import { arrivalOf, type Arrival } from "./lot-arrival";
+import { arrivalColumns, arrivalLabel, arrivalOf, type Arrival } from "./lot-arrival";
 
 import { formatUsd } from "@/lib/money";
 import { formatDate } from "@/lib/dates";
@@ -246,6 +246,8 @@ export default function LotManager(props: LotManagerProps) {
   const loadError = linesError ?? costsError;
   const lotLoading = linesLoading || costsLoading;
   const [lines, setLines] = useState<LotLine[]>([]);
+  // Counts published line reads, so the location strip re-reads with them.
+  const [lineReads, setLineReads] = useState(0);
   const [costs, setCosts] = useState<AcquisitionCost[]>([]);
   const [conditions, setConditions] = useState<Cond[]>([]);
   const [csvOpen, setCsvOpen] = useState(false);
@@ -431,12 +433,18 @@ export default function LotManager(props: LotManagerProps) {
   const [costFx, setCostFx] = useState("");
   const [costNote, setCostNote] = useState("");
 
+  // Only the newest lots read publishes: on the Lots page a slow answer for
+  // the lot selected before would otherwise replace the current lot's row and
+  // blank the panel.
+  const lotsRead = useRef(0);
   const fetchLots = useCallback(async () => {
+    const read = ++lotsRead.current;
     const supabase = createClient();
     if (tripId == null || tripLeg == null) {
       // The Lots page: just the lot it handed in.
       if (singleLotId == null) { setLots([]); setSingleMissing(false); return; }
       const { data, error } = await supabase.from("acquisition_lots").select(LOT_COLUMNS).eq("lot_id", singleLotId);
+      if (read !== lotsRead.current) return;
       setLots((data as Lot[]) ?? []);
       setSingleMissing(!error && (data ?? []).length === 0);
       return;
@@ -447,11 +455,14 @@ export default function LotManager(props: LotManagerProps) {
       .eq("trip_id", tripId)
       .eq("leg", tripLeg)
       .order("acquired_at", { ascending: true });
+    if (read !== lotsRead.current) return;
     setLots((data as Lot[]) ?? []);
     // Leg-level rollup covers every lot on this leg of the trip, including lots
     // the operator has not opened, so the strip does not change as they click
     // around.
-    setLegRoi(rollupRoi(await fetchRoiLines({ tripId, leg: tripLeg })));
+    const legLines = await fetchRoiLines({ tripId, leg: tripLeg });
+    if (read !== lotsRead.current) return;
+    setLegRoi(rollupRoi(legLines));
   }, [tripId, tripLeg, singleLotId]);
 
   const fetchConditions = useCallback(async () => {
@@ -524,12 +535,18 @@ export default function LotManager(props: LotManagerProps) {
     // view only returns finalized JP lines, so non-JP or draft lots get nothing
     // and the loaded figure simply doesn't render. Keyed by (game, line_id)
     // because line_id is only unique within its own table.
-    const ovh = await selectAll<{ game: string; line_id: number; overhead_alloc_usd: number; loaded_cost_usd: number }>(
+    // Since backend 000723 the view has one row per line AND trip: a line
+    // bought on one trip and hand-carried home on another trip's shipment is
+    // in both pools. Its share is the sum of its rows (landed_overhead_alloc_v
+    // sums them the same way), and its loaded cost is its landed cost plus
+    // that sum, never the sum of the rows' loaded costs, which would count the
+    // landed cost twice.
+    const ovh = await selectAll<{ game: string; line_id: number; trip_id: number; overhead_alloc_usd: number }>(
       () => lotQuery(signal, () => supabase
         .from("trip_overhead_alloc_v")
-        .select("game, line_id, overhead_alloc_usd, loaded_cost_usd")
+        .select("game, line_id, trip_id, overhead_alloc_usd")
         .eq("lot_id", lotId)),
-      ["game", "line_id"],
+      ["game", "line_id", "trip_id"],
     );
     if (ovh.length) {
       const tableToGame: Record<string, string> = {
@@ -537,13 +554,17 @@ export default function LotManager(props: LotManagerProps) {
         mtg_lot_lines: "mtg",
         pokemon_sealed_lot_lines: "pokemon_sealed",
       };
-      const ovhMap = new Map<string, { overhead: number; loaded: number }>();
+      const ovhMap = new Map<string, number>();
       for (const o of ovh) {
-        ovhMap.set(`${o.game}:${o.line_id}`, { overhead: Number(o.overhead_alloc_usd), loaded: Number(o.loaded_cost_usd) });
+        const key = `${o.game}:${o.line_id}`;
+        ovhMap.set(key, (ovhMap.get(key) ?? 0) + Number(o.overhead_alloc_usd));
       }
       for (const ln of out) {
-        const hit = ovhMap.get(`${tableToGame[ln.table] ?? ln.table}:${ln.line_id}`);
-        if (hit) { ln.overheadAllocUsd = hit.overhead; ln.loadedCostUsd = hit.loaded; }
+        const overhead = ovhMap.get(`${tableToGame[ln.table] ?? ln.table}:${ln.line_id}`);
+        if (overhead != null) {
+          ln.overheadAllocUsd = Math.round(overhead * 100) / 100;
+          ln.loadedCostUsd = Math.round((Number(ln.allocated_cost_usd) + overhead) * 100) / 100;
+        }
       }
     }
     // Fetched alongside the lines (not in its own effect) so a sale that moves
@@ -588,6 +609,7 @@ export default function LotManager(props: LotManagerProps) {
       if (!current()) return;
       // Publish the related quantities and financial evidence together.
       setLines(snapshot.lines);
+      setLineReads((n) => n + 1);
       setLotRoiLines(snapshot.roiLines);
       setEconByLine(snapshot.economics);
     } catch (error) {
@@ -882,20 +904,23 @@ export default function LotManager(props: LotManagerProps) {
     setLotDialogOpen(true);
   }
 
+  // The dialog's write has succeeded. Point at the saved lot first and
+  // refresh last, so a refresh that fails (and is reported in the dialog as a
+  // refresh failure) never loses where the lot went.
   async function lotSaved(lotId: number, arrival: Arrival) {
     const created = dialogLot === null;
-    await fetchLots();
-    onLotsChanged?.();
-    if (created) await refreshOpenLots();
-    // A trip page lists its own trip's lots only; a lot that arrives another
-    // way now lives on the Lots page.
-    const onThisTrip = single || (arrival.kind === "trip" && arrival.tripId === tripId);
+    // A trip page lists its own trip's lots only; a lot whose trip is now
+    // another, or none, lives on the Lots page.
+    const onThisTrip = single || arrivalColumns(arrival).trip_id === tripId;
     if (!onThisTrip) {
       setMovedLotId(lotId);
       if (selectedLot === lotId) setSelectedLot(null);
     } else if (created) {
       setSelectedLot(lotId);
     }
+    onLotsChanged?.();
+    if (created) await refreshOpenLots();
+    await fetchLots();
   }
 
   async function addLine(hit: SearchHit) {
@@ -1102,15 +1127,12 @@ export default function LotManager(props: LotManagerProps) {
   }
 
   // How the lot's stock gets home (backend 000723).
-  const arrivalLabel = (l: Lot) => {
-    const arrival = arrivalOf(l);
-    if (arrival.kind === "trip") {
-      return t("arrival.label.trip", { name: trips.find((tr) => tr.trip_id === arrival.tripId)?.name ?? `#${arrival.tripId}` });
-    }
-    if (arrival.kind === "partner") {
-      return t("arrival.label.partner", { name: placeName(places, arrival.placeId) ?? `#${arrival.placeId}` });
-    }
-    return t("arrival.label.here");
+  const arrivalText = (l: Lot) => {
+    const { key, params } = arrivalLabel(arrivalOf(l), {
+      trip: (id) => trips.find((tr) => tr.trip_id === id)?.name ?? `#${id}`,
+      place: (id) => placeName(places, id) ?? `#${id}`,
+    });
+    return t(key, params);
   };
 
   return (
@@ -1183,7 +1205,7 @@ export default function LotManager(props: LotManagerProps) {
             <div className="min-w-0">
               <div className="font-medium">{lot.shop_label || formatDate(lot.acquired_at, language)}</div>
               <div className="text-xs text-muted-foreground" data-testid="lot-arrival">
-                {t("lots.lotNumber", { id: lot.lot_id })} · {arrivalLabel(lot)}
+                {t("lots.lotNumber", { id: lot.lot_id })} · {arrivalText(lot)}
               </div>
               {!lot.lines_imported && lot.origin_place_id != null && (
                 <div className="text-xs text-amber-600 dark:text-amber-400">{t("location.finalizeBeforeShipping")}</div>
@@ -1248,7 +1270,7 @@ export default function LotManager(props: LotManagerProps) {
             </div>
           </div>
 
-          <LotLocationStrip key={`${lot.lot_id}-${lot.lines_imported}`} lotId={lot.lot_id} />
+          <LotLocationStrip key={lot.lot_id} lotId={lot.lot_id} version={lineReads} />
 
           {lotLoading && <p role="status" className="text-xs text-muted-foreground">{t("common.loading")}</p>}
           {loadError && <div role="alert" className="flex items-center gap-2 text-xs text-destructive">

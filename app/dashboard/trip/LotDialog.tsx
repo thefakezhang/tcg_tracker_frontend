@@ -15,8 +15,8 @@ import { Field, FieldGroup } from "@/components/ui/field";
 import { useTrips } from "../TripContext";
 import { originPlaces, useStockPlaces } from "../shipments/use-stock-places";
 import {
-  ARRIVAL_KINDS, LEG_DEFAULTS, arrivalColumns, arrivalComplete, arrivalCurrency, arrivalOf, sameArrival,
-  type Arrival, type ArrivalKind,
+  ARRIVAL_KINDS, LEG_CURRENCY, arrivalColumns, arrivalComplete, arrivalCurrency, arrivalOf, checkLotRate,
+  chooseArrival, sameArrival, type Arrival, type ArrivalKind,
 } from "./lot-arrival";
 
 type Leg = "import" | "export";
@@ -43,33 +43,63 @@ interface LotDialogProps {
   tripId?: number | null;
   /** The trip page's leg. Without one (the Lots page) a new lot picks its leg here. */
   leg?: Leg | null;
+  /** The lot was saved; refresh whatever shows it. A throw here is a refresh failure, not a save failure. */
   onSaved: (lotId: number, arrival: Arrival) => void | Promise<void>;
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+const RATE_ERROR: Record<"currency" | "rate" | "rateOne" | "usdRate", TranslationKey> = {
+  currency: "arrival.errorCurrency",
+  rate: "arrival.errorRate",
+  rateOne: "arrival.errorRateOne",
+  usdRate: "arrival.errorUsdRate",
+};
+
 // The lot header dialog: date, shop, how the stock arrives, currency, total
 // and rate. "How does this arrive" (backend 000723) replaces the trip the
 // trip page used to stamp on every lot: carried home on a trip (trip_id), held
-// by a partner (origin_place_id, through set_lot_origin) or already here.
+// by a partner (origin_place_id) or already here.
+//
+// Both columns are written in the same insert or update as the rest of the
+// lot, so a refused write changes nothing. The dialog only creates lots and
+// edits drafts, and set_lot_origin's own checks are for finalized buyer-float
+// and POS lots, whose triggers refuse any change anyway; the origin guard
+// trigger (home is NULL, no change while a shipment carries the lot) runs on
+// the plain write too.
 export default function LotDialog({ open, onOpenChange, lot, tripId = null, leg = null, onSaved }: LotDialogProps) {
   const { t } = useTranslation();
   const { trips } = useTrips();
   const { places } = useStockPlaces();
   const { rateFor } = useFxRate();
-  // A create whose origin could not be set leaves a lot behind; the dialog
-  // then edits that lot, so Save retries the origin instead of a second lot.
+  // The lot as stored. A create sets it the moment the insert returns, so a
+  // second Save edits that lot instead of inserting another.
   const [editing, setEditing] = useState<DialogLot | null>(lot);
   const [date, setDate] = useState(today());
   const [shop, setShop] = useState("");
   const [lotLeg, setLotLeg] = useState<Leg>(leg ?? "import");
   const [arrival, setArrival] = useState<Arrival | null>(null);
-  const [currency, setCurrency] = useState(LEG_DEFAULTS[leg ?? "import"].currency);
+  const [currency, setCurrency] = useState(LEG_CURRENCY[leg ?? "import"]);
   const [total, setTotal] = useState("");
   const [taxFree, setTaxFree] = useState(false);
-  const [fx, setFx] = useState(LEG_DEFAULTS[leg ?? "import"].fx);
+  const [fx, setFx] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // The rate that goes with a currency: 1 for dollars, the stored rate when
+  // an edit returns to the lot's own currency, else the live market rate, and
+  // blank (to be entered) when there is none. Never the previous currency's.
+  const rateForCurrency = (next: string, stored: DialogLot | null): string => {
+    const ccy = next.trim().toUpperCase();
+    if (ccy === "USD") return "1";
+    if (stored && ccy === stored.orig_currency.trim().toUpperCase()) return String(stored.fx_rate_used);
+    const market = rateFor(ccy);
+    return market != null ? fmtRate(market) : "";
+  };
+  const applyCurrency = (next: string) => {
+    setCurrency(next);
+    setFx(rateForCurrency(next, editing));
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -92,40 +122,50 @@ export default function LotDialog({ open, onOpenChange, lot, tripId = null, leg 
       // The trip page means this trip; elsewhere the choice is the operator's
       // to make, so nothing is preselected.
       setArrival(tripId != null ? { kind: "trip", tripId, placeId: null } : null);
-      setCurrency(LEG_DEFAULTS[startLeg].currency);
+      setCurrency(LEG_CURRENCY[startLeg]);
+      setFx(rateForCurrency(LEG_CURRENCY[startLeg], null));
       setTotal("");
-      setFx(LEG_DEFAULTS[startLeg].fx);
     }
-  }, [open, lot, tripId, leg]);
+  }, [open, lot, tripId, leg]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The market rates load after the dialog can open: fill a blank rate once
+  // they arrive, and only a blank one, so a typed rate is never replaced.
+  useEffect(() => {
+    if (!open) return;
+    const ccy = currency.trim().toUpperCase();
+    if (ccy === "USD" || fx.trim() !== "") return;
+    const market = rateFor(ccy);
+    if (market != null) setFx(fmtRate(market));
+  }, [rateFor]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const creating = editing === null;
   // A new lot's currency follows how it arrives and its leg; an existing lot
   // keeps the currency it was recorded in.
-  const creating = editing === null;
-  useEffect(() => {
-    if (!open || !creating || !arrival) return;
-    setCurrency(arrivalCurrency(arrival, lotLeg, places));
-  }, [open, creating, arrival?.kind, arrival?.placeId, lotLeg, places]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // A new lot's rate defaults to the live market rate for its currency.
-  useEffect(() => {
-    if (!creating) return;
-    const r = rateFor(currency);
-    if (r !== null) setFx(fmtRate(r));
-  }, [currency, creating, rateFor]);
+  const follow = (nextArrival: Arrival | null, nextLeg: Leg) => {
+    if (creating && nextArrival) applyCurrency(arrivalCurrency(nextArrival, nextLeg, places));
+  };
+  const choose = (next: Arrival) => { setArrival(next); follow(next, lotLeg); };
 
   // Partners' places, plus whatever place the lot already starts at.
   const partners = originPlaces(places).filter((p) => p.kind === "partner" || p.place_id === editing?.origin_place_id);
-  const chooseKind = (kind: ArrivalKind) => {
-    if (kind === "trip") {
-      const keep = arrival?.kind === "trip" ? arrival.tripId : null;
-      setArrival({ kind, tripId: keep ?? tripId ?? trips.find((tr) => tr.status !== "closed")?.trip_id ?? null, placeId: null });
-    } else if (kind === "partner") {
-      const keep = arrival?.kind === "partner" ? arrival.placeId : null;
-      setArrival({ kind, tripId: null, placeId: keep ?? (partners.length === 1 ? partners[0].place_id : null) });
-    } else {
-      setArrival({ kind, tripId: null, placeId: null });
+  const chooseKind = (kind: ArrivalKind) => choose(chooseArrival(kind, {
+    current: arrival,
+    lot: editing,
+    pageTripId: tripId,
+    openTripId: trips.find((tr) => tr.status !== "closed")?.trip_id ?? null,
+    onlyPartnerPlaceId: partners.length === 1 ? partners[0].place_id : null,
+  }));
+
+  // The save is done once its write returns; refreshing the page after it is
+  // a separate step whose failure leaves the dialog open on the saved lot.
+  async function refreshAfter(lotId: number, saved: Arrival) {
+    try {
+      await onSaved(lotId, saved);
+      onOpenChange(false);
+    } catch (e) {
+      setError(t("arrival.refreshFailed", { id: lotId, error: formatMutationError(e) }));
     }
-  };
+  }
 
   async function save() {
     setError(null);
@@ -133,7 +173,12 @@ export default function LotDialog({ open, onOpenChange, lot, tripId = null, leg 
       setError(t("arrival.errorIncomplete"));
       return;
     }
-    const rate = Number(fx) || 1;
+    const rateCheck = checkLotRate(currency, fx);
+    if (!rateCheck.ok) {
+      setError(t(RATE_ERROR[rateCheck.error], { ccy: currency.trim().toUpperCase() }));
+      return;
+    }
+    const rate = rateCheck.rate;
     // The lot total is optional: a blank stays null (finalize derives it from
     // the priced lines, or blocks if any line is blank). Same 税込 -> 税抜
     // treatment as the per-line prices when the tax-free box is ticked.
@@ -142,8 +187,7 @@ export default function LotDialog({ open, onOpenChange, lot, tripId = null, leg 
     const totalOrig = hasTotal
       ? (taxFree && ccy === "JPY" ? Math.round((Number(total) / 1.10) * 100) / 100 : Number(total))
       : null;
-    const columns = arrivalColumns(arrival);
-    const payload = {
+    const details = {
       leg: lotLeg,
       acquired_at: date,
       shop_label: shop || null,
@@ -151,50 +195,27 @@ export default function LotDialog({ open, onOpenChange, lot, tripId = null, leg 
       total_cost_orig: totalOrig,
       fx_rate_used: rate,
       total_cost_usd: totalOrig == null ? null : Math.round(totalOrig * rate * 100) / 100,
-      trip_id: columns.trip_id,
     };
+    const columns = arrivalColumns(arrival);
     const supabase = createClient();
     setSaving(true);
     try {
       if (editing) {
-        // An unchanged arrival leaves trip_id as it is, so editing the shop or
+        // An unchanged arrival writes neither column, so editing the shop or
         // the total never rewrites how a lot was recorded as arriving.
-        const { trip_id: _keep, ...details } = payload;
-        const changes = sameArrival(arrivalOf(editing), arrival) ? details : payload;
-        // The origin first: set_lot_origin refuses a lot whose lines a
-        // shipment carries, and then nothing else should change either.
-        if ((editing.origin_place_id ?? null) !== columns.origin_place_id) {
-          const { error: originError } = await supabase.rpc("set_lot_origin", {
-            p_lot_id: editing.lot_id, p_place_id: columns.origin_place_id,
-          });
-          if (originError) throw originError;
-        }
+        const changes = sameArrival(arrivalOf(editing), arrival) ? details : { ...details, ...columns };
         const { error: updateError } = await supabase.from("acquisition_lots").update(changes).eq("lot_id", editing.lot_id);
         if (updateError) throw updateError;
-        await onSaved(editing.lot_id, arrival);
-        onOpenChange(false);
+        setEditing({ ...editing, ...changes });
+        await refreshAfter(editing.lot_id, arrival);
         return;
       }
       const { data, error: insertError } = await supabase
-        .from("acquisition_lots").insert(payload).select("lot_id").single();
+        .from("acquisition_lots").insert({ ...details, ...columns }).select("lot_id").single();
       if (insertError) throw insertError;
       const lotId = Number((data as { lot_id: number }).lot_id);
-      if (columns.origin_place_id != null) {
-        const { error: originError } = await supabase.rpc("set_lot_origin", {
-          p_lot_id: lotId, p_place_id: columns.origin_place_id,
-        });
-        if (originError) {
-          // The lot exists at home. Keep the dialog open on it so Save
-          // retries the origin rather than creating a second lot.
-          const created: DialogLot = { lot_id: lotId, ...payload, origin_place_id: null };
-          setEditing(created);
-          await onSaved(lotId, arrivalOf(created));
-          setError(t("arrival.originFailed", { error: formatMutationError(originError) }));
-          return;
-        }
-      }
-      await onSaved(lotId, arrival);
-      onOpenChange(false);
+      setEditing({ lot_id: lotId, ...details, ...columns });
+      await refreshAfter(lotId, arrival);
     } catch (e) {
       setError(formatMutationError(e));
     } finally {
@@ -202,7 +223,10 @@ export default function LotDialog({ open, onOpenChange, lot, tripId = null, leg 
     }
   }
 
-  const leavesTrip = tripId != null && arrival != null && !(arrival.kind === "trip" && arrival.tripId === tripId);
+  // Off this trip page's list once saved: the trip it will carry is another.
+  const leavesTrip = tripId != null && arrival != null && arrivalColumns(arrival).trip_id !== tripId;
+  const tripName = (id: number | null) => trips.find((tr) => tr.trip_id === id)?.name ?? `#${id}`;
+  const ccyNow = currency.trim().toUpperCase();
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -229,7 +253,7 @@ export default function LotDialog({ open, onOpenChange, lot, tripId = null, leg 
               <select
                 value={arrival.tripId ?? ""}
                 aria-label={t("arrival.trip")}
-                onChange={(e) => setArrival({ kind: "trip", tripId: e.target.value ? Number(e.target.value) : null, placeId: null })}
+                onChange={(e) => choose({ kind: "trip", tripId: e.target.value ? Number(e.target.value) : null, placeId: null })}
                 className="min-h-11 rounded-md border bg-background px-2 text-sm sm:min-h-9"
               >
                 <option value="">{t("arrival.chooseTrip")}</option>
@@ -244,7 +268,7 @@ export default function LotDialog({ open, onOpenChange, lot, tripId = null, leg 
               <select
                 value={arrival.placeId ?? ""}
                 aria-label={t("arrival.partner")}
-                onChange={(e) => setArrival({ kind: "partner", tripId: null, placeId: e.target.value ? Number(e.target.value) : null })}
+                onChange={(e) => choose({ ...arrival, placeId: e.target.value ? Number(e.target.value) : null })}
                 className="min-h-11 rounded-md border bg-background px-2 text-sm sm:min-h-9"
               >
                 <option value="">{t("arrival.choosePartner")}</option>
@@ -254,7 +278,11 @@ export default function LotDialog({ open, onOpenChange, lot, tripId = null, leg 
               <p className="text-xs text-muted-foreground">{t("arrival.noPartners")}</p>
             ))}
             <p className="text-xs text-muted-foreground">
-              {arrival ? t(`arrival.help.${arrival.kind}` as TranslationKey) : t("arrival.help.none")}
+              {!arrival
+                ? t("arrival.help.none")
+                : arrival.kind === "partner" && arrival.tripId != null
+                  ? t("arrival.help.partnerOnTrip", { trip: tripName(arrival.tripId) })
+                  : t(`arrival.help.${arrival.kind}` as TranslationKey)}
             </p>
             {leavesTrip && <p className="text-xs text-amber-600 dark:text-amber-400">{t("arrival.leavesTrip")}</p>}
           </Field>
@@ -264,7 +292,11 @@ export default function LotDialog({ open, onOpenChange, lot, tripId = null, leg 
               <select
                 id="lot-leg"
                 value={lotLeg}
-                onChange={(e) => setLotLeg(e.target.value === "export" ? "export" : "import")}
+                onChange={(e) => {
+                  const next = e.target.value === "export" ? "export" : "import";
+                  setLotLeg(next);
+                  follow(arrival, next);
+                }}
                 className="min-h-11 rounded-md border bg-background px-2 text-sm sm:min-h-9"
               >
                 <option value="import">{t("trips.legImport")}</option>
@@ -277,17 +309,21 @@ export default function LotDialog({ open, onOpenChange, lot, tripId = null, leg 
           <Field><Label htmlFor="lot-shop">{t("trips.lotShop")}</Label>
             <Input id="lot-shop" value={shop} onChange={(e) => setShop(e.target.value)} /></Field>
           <Field><Label htmlFor="lot-currency">{t("trips.lotCurrency")}</Label>
-            <Input id="lot-currency" value={currency} onChange={(e) => setCurrency(e.target.value)} /></Field>
+            <Input id="lot-currency" value={currency} onChange={(e) => applyCurrency(e.target.value)} /></Field>
           <Field><Label htmlFor="lot-total">{t("trips.lotTotalOptional")}</Label>
             <Input id="lot-total" type="number" value={total} onChange={(e) => setTotal(e.target.value)} /></Field>
-          {currency.trim().toUpperCase() === "JPY" && (
+          {ccyNow === "JPY" && (
             <label className="flex items-center gap-2 text-xs text-muted-foreground">
               <input type="checkbox" checked={taxFree} onChange={(e) => setTaxFree(e.target.checked)} />
               {t("trips.taxFreeTotal")}
             </label>
           )}
           <Field><Label htmlFor="lot-fx">{t("trips.fxRate")}</Label>
-            <Input id="lot-fx" type="number" value={fx} onChange={(e) => setFx(e.target.value)} /></Field>
+            <Input id="lot-fx" type="number" value={fx} onChange={(e) => setFx(e.target.value)} />
+            {ccyNow !== "USD" && fx.trim() === "" && (
+              <p className="text-xs text-muted-foreground">{t("arrival.rateHint", { ccy: ccyNow })}</p>
+            )}
+          </Field>
           <p className="text-xs text-muted-foreground">
             {total.trim() === ""
               ? t("trips.lotTotalOptionalHint")

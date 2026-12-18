@@ -271,18 +271,31 @@ export function checkShipmentCost(draft: ShipmentCostDraft, mode: "add" | "updat
   };
 }
 
-export function costDraftFrom(cost: ShipmentCost | null): ShipmentCostDraft {
+/**
+ * The description the backend writes when none is given:
+ * initcap(replace(category, '_', ' ')) || ' - shipment ' || id.
+ */
+export function automaticCostDescription(category: string, shipmentId: number): string {
+  const words = category.trim().toLowerCase().replace(/_/g, " ")
+    .replace(/[a-z0-9]+/g, (w) => w[0].toUpperCase() + w.slice(1));
+  return `${words} - shipment ${shipmentId}`;
+}
+
+export function costDraftFrom(cost: ShipmentCost | null, shipmentId: number): ShipmentCostDraft {
   if (!cost) {
     return { category: "postage", amount: "", currency: "USD", fxRate: "", incurredAt: "", description: "", notes: "" };
   }
   const currency = (cost.orig_currency ?? "USD").trim().toUpperCase();
+  // A description the backend made up from the category starts blank, so a
+  // change of category gets the new category's description, not the old one.
+  const automatic = cost.category != null && cost.description === automaticCostDescription(cost.category, shipmentId);
   return {
     category: isShipmentCostCategory(cost.category) ? cost.category!.toLowerCase() : "other",
     amount: String(Number(cost.amount_orig)),
     currency,
     fxRate: currency === "USD" ? "" : String(Number(cost.fx_rate_used)),
     incurredAt: cost.incurred_at ?? "",
-    description: cost.description ?? "",
+    description: automatic ? "" : cost.description ?? "",
     notes: cost.notes ?? "",
   };
 }

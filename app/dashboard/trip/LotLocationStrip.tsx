@@ -21,8 +21,10 @@ interface LotShipment {
 
 // Where one lot's units are and which shipments carry them, under the lot
 // header. Read on its own so the lot workspace's line reads stay as they were;
-// the parent remounts it (by key) when the lot is finalized or unfinalized.
-export default function LotLocationStrip({ lotId }: { lotId: number }) {
+// `version` changes whenever the workspace re-reads the lot's lines (a sale,
+// an edit, finalize), and this re-reads with it. A shipment change happens on
+// the Shipments page, and coming back remounts it.
+export default function LotLocationStrip({ lotId, version = 0 }: { lotId: number; version?: number }) {
   const { t } = useTranslation();
   const nav = useOptionalSourcingNavigation();
   const [loc, setLoc] = useState<LotLocation | null>(null);
@@ -48,7 +50,7 @@ export default function LotLocationStrip({ lotId }: { lotId: number }) {
       setShipments(((carried.data ?? []) as LotShipment[]).map((s) => ({ ...s, shipment_id: Number(s.shipment_id) })));
     })().catch(() => { /* a location read failing leaves the strip empty; the lot itself still works */ });
     return () => { live = false; };
-  }, [lotId]);
+  }, [lotId, version]);
 
   const parts: string[] = [];
   if (loc?.home) parts.push(t("location.unitsHome", { n: loc.home }));

@@ -291,9 +291,9 @@ app/
       FullyLoadedCostLabel.tsx # Tooltip-explained "fully loaded cost" label
       ImportTab.tsx       # Import leg (LotManager with leg='import')
       LotManager.tsx      # Draft acquisition lots: singles, sealed lines, typed costs, finalize; a trip tab's lots, or one lot for the Lots page
-      LotDialog.tsx       # Lot header dialog: how the lot arrives (trip, partner via set_lot_origin, already here), date, shop, currency, total
+      LotDialog.tsx       # Lot header dialog: how the lot arrives (trip, partner, already here; both columns in one write), date, shop, currency, total, rate (never assumed)
       LotLocationStrip.tsx # Where one lot's cards are and the shipments carrying them
-      lot-arrival.ts      # Arrival choice <-> trip_id / origin_place_id, currency default (pure)
+      lot-arrival.ts      # Arrival choice <-> trip_id / origin_place_id, what each choice press gives, currency default, rate check (pure)
       LotReceipts.tsx     # Receipt photos attached to an acquisition lot (private bucket)
       PnlTab.tsx          # Per-trip P&L by leg (get_trip_pnl RPC)
       SalesTab.tsx        # Records sale lots (shared/item expenses, allocation method), revenue-only bulk sales + history; one entry per card, condition picker in the sale dialogs
@@ -711,7 +711,7 @@ The mutation sends both the displayed ledger balance and observed count so the b
 
 ### Lots and shipments (dual-mode sourcing, backend 000723)
 
-- A lot no longer has to belong to a trip. The lot dialog (`trip/LotDialog.tsx`) asks how it arrives: on a trip (`trip_id`), via a partner (`origin_place_id`, written only through `set_lot_origin`) or already here (neither).
+- A lot no longer has to belong to a trip. The lot dialog (`trip/LotDialog.tsx`) asks how it arrives: on a trip (`trip_id`), via a partner (`origin_place_id`) or already here (neither). Both columns go in the same insert or update as the rest of the lot, so a refused write changes nothing; a lot the backend holds with both keeps both.
 - The Lots page (`LotsView.tsx`) lists every lot and filters by trip, by where its cards are (`lot_line_location_summary_v`) and by status; it opens one lot in `LotManager` with `lotId`.
 - The Shipments page (`shipments/`) creates shipments, adds whole lots or single cards, moves them through planned, sent, received, lost and cancelled exactly as the backend allows, and takes costs by hand. Every write is an RPC; the browser only reads the new tables.
 - Costs are never estimated: a cost in another currency needs the rate it was paid at, and the form never fills that rate in. Shipment costs are `trip_expenses` rows with `shipment_id`, which both Expenses views leave out.
@@ -1049,7 +1049,7 @@ The authoritative schema is `docs/schema.md` in the backend repository; this tab
 | `purchase_plan_lines_v` / `purchase_plan_coverage_v` | card-oriented allocation ledger and customer-oriented demand coverage ledger |
 | `trips` | trip_id (PK), name, status, started_at, ended_at, notes |
 | `trip_expenses` | trip-level overhead expenses (flights, lodging, food); spread analytically by `trip_overhead_alloc_v`; a row with `shipment_id` is a shipment cost (backend 000723) and appears only on its shipment |
-| `acquisition_lots` | lot_id (PK), trip_id (NULL for a lot no trip carries), origin_place_id (NULL = home; a partner's place, set through `set_lot_origin`), leg (import/export), acquired_at, shop_label, frozen FX totals, purchase_plan_id |
+| `acquisition_lots` | lot_id (PK), trip_id (NULL for a lot no trip carries), origin_place_id (NULL = home; a partner's place; the guard trigger stores a home id as NULL and refuses a change while a shipment carries the lot), leg (import/export), acquired_at, shop_label, frozen FX totals, purchase_plan_id |
 | `partners` / `stock_places` | partners (identity only) and where stock sits: one home row, a place per partner, shops we ship to; written only by `create_partner`, `update_partner`, `create_shop_place` (backend 000723) |
 | `shipments` / `shipment_items` | parcels between two stock places (planned, sent, received, lost, cancelled) and the lot-line quantities they carry; written only by the shipment RPCs, see docs/shipments.md |
 | `shipment_summary_v` / `lot_line_location_summary_v` / `lot_line_location_v` / `lot_line_location_conflicts_v` (views) | one row per shipment for the Shipments page; per lot line, units at home, at places, in transit and lost; per line and place; lines whose location records disagree with the books |

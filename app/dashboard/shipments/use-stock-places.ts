@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useSupabaseQuery } from "../use-query";
 import type { Partner, StockPlace } from "./shipment-model";
@@ -29,13 +30,20 @@ export async function fetchStockPlaces(): Promise<StockPlaces> {
   };
 }
 
+const NO_PLACES: StockPlace[] = [];
+const NO_PARTNERS: Partner[] = [];
+
 export function useStockPlaces() {
   const query = useSupabaseQuery<StockPlaces>(STOCK_PLACES_KEY, fetchStockPlaces);
-  const places = query.data?.places ?? [];
+  // Stable until the data changes: callers put these in effect and memo
+  // dependencies, and a fresh [] each render re-ran them every render.
+  const places = query.data?.places ?? NO_PLACES;
+  const partners = query.data?.partners ?? NO_PARTNERS;
+  const home = useMemo(() => places.find((p) => p.kind === "home") ?? null, [places]);
   return {
     places,
-    partners: query.data?.partners ?? [],
-    home: places.find((p) => p.kind === "home") ?? null,
+    partners,
+    home,
     error: query.error,
     isLoading: query.isLoading,
     refresh: query.retry,

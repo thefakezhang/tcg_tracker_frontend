@@ -161,15 +161,15 @@ function ShipmentCostDialog({ shipmentId, cost, onClose, onSaved }: {
   const { rateFor } = useFxRate();
   const open = cost != null;
   const existing = cost === "new" ? null : cost;
-  const [draft, setDraft] = useState<ShipmentCostDraft>(costDraftFrom(null));
+  const [draft, setDraft] = useState<ShipmentCostDraft>(costDraftFrom(null, shipmentId));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setDraft(costDraftFrom(existing));
+    setDraft(costDraftFrom(existing, shipmentId));
     setError(null);
-  }, [open, existing]);
+  }, [open, existing, shipmentId]);
 
   const set = <K extends keyof ShipmentCostDraft>(key: K, value: ShipmentCostDraft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const currency = draft.currency.trim().toUpperCase() || "USD";

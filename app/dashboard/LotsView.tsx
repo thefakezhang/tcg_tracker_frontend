@@ -17,7 +17,7 @@ import { useSourcingNavigation } from "./SourcingNavigationContext";
 import { readUrlParam, writeUrlParam } from "./url-params";
 import LotManager from "./trip/LotManager";
 import LotDialog from "./trip/LotDialog";
-import { arrivalOf } from "./trip/lot-arrival";
+import { arrivalLabel, arrivalOf } from "./trip/lot-arrival";
 import LocationConflicts, { LOCATION_CONFLICTS_KEY } from "./shipments/LocationConflicts";
 import { placeName, useStockPlaces } from "./shipments/use-stock-places";
 import {
@@ -90,14 +90,11 @@ export default function LotsView() {
   };
 
   const arrivalText = (row: LotListRow) => {
-    const arrival = arrivalOf(row);
-    if (arrival.kind === "trip") {
-      return t("arrival.label.trip", { name: trips.find((tr) => tr.trip_id === arrival.tripId)?.name ?? `#${arrival.tripId}` });
-    }
-    if (arrival.kind === "partner") {
-      return t("arrival.label.partner", { name: placeName(places, arrival.placeId) ?? `#${arrival.placeId}` });
-    }
-    return t("arrival.label.here");
+    const { key, params } = arrivalLabel(arrivalOf(row), {
+      trip: (id) => trips.find((tr) => tr.trip_id === id)?.name ?? `#${id}`,
+      place: (id) => placeName(places, id) ?? `#${id}`,
+    });
+    return t(key, params);
   };
 
   const locationText = (loc: LotLocation | undefined) => {

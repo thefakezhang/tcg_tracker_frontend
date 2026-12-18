@@ -108,7 +108,11 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       // can be deferred until the confirm dialog has fully closed (otherwise the
       // dashboard + dialog unmount mid-close and base-ui leaves the body's
       // pointer-events lock on, freezing the page until a refresh).
-      await supabase.from("trips").delete().eq("trip_id", tripId);
+      // A refusal is thrown, not swallowed: a shipment hand-carried on the trip
+      // holds it (shipments.trip_id is ON DELETE RESTRICT, backend 000723),
+      // and the caller must not navigate away as if it were gone.
+      const { error } = await supabase.from("trips").delete().eq("trip_id", tripId);
+      if (error) throw error;
       await fetchTrips();
     },
     [fetchTrips]
