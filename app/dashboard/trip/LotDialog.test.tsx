@@ -186,6 +186,23 @@ describe("the lot's rate", () => {
     expect(lotWrites("POST")).toHaveLength(0);
   });
 
+  it("keeps a typed rate when another partner or trip in the same currency is chosen", async () => {
+    mount({ lot: null });
+    await partnersLoaded();
+    await choosePartner("5");
+    const rate = screen.getByLabelText("FX rate to USD") as HTMLInputElement;
+    expect(rate.value).toBe("0.0065");
+    fireEvent.change(rate, { target: { value: "0.0063" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Partner" }), { target: { value: "6" } });
+    expect(rate.value).toBe("0.0063");
+    fireEvent.click(screen.getByRole("radio", { name: "On a trip" }));
+    expect((screen.getByLabelText("Currency") as HTMLInputElement).value).toBe("JPY");
+    expect(rate.value).toBe("0.0063");
+    // A real change of currency still resets it.
+    fireEvent.click(screen.getByRole("radio", { name: "Already here" }));
+    expect(rate.value).toBe("1");
+  });
+
   it("keeps the currency the operator typed across renders", async () => {
     mount({ lot: null, tripId: 3 });
     await partnersLoaded();
