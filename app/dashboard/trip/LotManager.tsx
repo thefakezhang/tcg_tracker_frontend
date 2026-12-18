@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Plus, Trash2, Check, Pencil, Upload, ImageOff, RotateCcw, Loader2, DollarSign } from "lucide-react";
+import { Plus, Trash2, Check, Pencil, Upload, ImageOff, RotateCcw, Loader2, DollarSign, Truck } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { selectAll, selectAllByIds } from "@/lib/supabase/select-all";
 import { useTranslation, type TranslationKey } from "@/lib/i18n";
@@ -54,6 +54,13 @@ import TheoreticalRoiSummary from "../TheoreticalRoiSummary";
 import FullyLoadedCostLabel from "./FullyLoadedCostLabel";
 import ConsignmentControl from "./ConsignmentControl";
 import { type InventoryEconomicsRow } from "../inventory-economics";
+import { useTrips } from "../TripContext";
+import { useOptionalSourcingNavigation } from "../SourcingNavigationContext";
+import { placeName, useStockPlaces } from "../shipments/use-stock-places";
+import { parseShipmentDeleteBlock } from "../shipments/lot-location";
+import LotDialog from "./LotDialog";
+import LotLocationStrip from "./LotLocationStrip";
+import { arrivalColumns, arrivalLabel, arrivalOf, type Arrival } from "./lot-arrival";
 
 import { formatUsd } from "@/lib/money";
 import { formatDate } from "@/lib/dates";
@@ -93,7 +100,13 @@ interface Lot {
   fx_rate_used: number;
   total_cost_usd: number | null;
   lines_imported: boolean;
+  trip_id: number | null;
+  // Where the lot's units start: NULL is home, else a partner's place (000723).
+  origin_place_id: number | null;
 }
+
+const LOT_COLUMNS =
+  "lot_id, leg, acquired_at, shop_label, orig_currency, total_cost_orig, fx_rate_used, total_cost_usd, lines_imported, trip_id, origin_place_id";
 
 interface Cond {
   condition_id: number;
@@ -165,12 +178,6 @@ const LINE_TABLE: Record<CardGame, string> = {
 };
 const SEALED_TABLE = "pokemon_sealed_lot_lines";
 
-// Buying-side defaults differ by leg: import lots are bought in Japan (JPY),
-// export lots are bought in the US (USD) to carry over and sell in Japan.
-const LEG_DEFAULTS: Record<Leg, { currency: string; fx: string }> = {
-  import: { currency: "JPY", fx: "0.0067" },
-  export: { currency: "USD", fx: "1" },
-};
 const ACQUISITION_COST_CATEGORIES: AcquisitionCostCategory[] = [
   "shipping",
   "handling",
@@ -189,16 +196,46 @@ function lotQuery<T extends { abortSignal(signal: AbortSignal): T }>(signal: Abo
   return build().abortSignal(signal);
 }
 
-export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }) {
+// Two ways in. A trip page's Import or Export tab lists that trip's lots on
+// that leg and selects among them itself. The Lots page lists every lot,
+// including lots with no trip, and hands one lot in (`lotId`), so here the
+// workspace shows that lot alone and reports selection changes and edits back.
+type LotManagerProps =
+  | { tripId: number; leg: Leg; lotId?: never; onSelectLot?: never; onLotsChanged?: never }
+  | {
+    tripId?: never;
+    leg?: never;
+    lotId: number | null;
+    onSelectLot: (lotId: number | null) => void;
+    /** A lot was created, edited, finalized, unfinalized or deleted. */
+    onLotsChanged?: () => void;
+  };
+
+export default function LotManager(props: LotManagerProps) {
+  const tripId = props.tripId ?? null;
+  const tripLeg: Leg | null = props.leg ?? null;
+  const single = props.tripId == null;
+  const singleLotId = single ? props.lotId ?? null : null;
+  const onSelectLot = props.onSelectLot;
+  const onLotsChanged = props.onLotsChanged;
   const { t } = useTranslation();
   const { saving, save } = useSaving();
   const { language } = useLanguage();
   const { refresh: refreshOpenLots } = useLotPicker();
+  const { trips } = useTrips();
+  const { places } = useStockPlaces();
+  const nav = useOptionalSourcingNavigation();
   const [lots, setLots] = useState<Lot[]>([]);
-  const [selectedLot, setSelectedLot] = useState<number | null>(null);
+  // The Lots page asked for a lot that is not there (deleted, or a stale link).
+  const [singleMissing, setSingleMissing] = useState(false);
+  const [ownSelectedLot, setOwnSelectedLot] = useState<number | null>(null);
+  const selectedLot = single ? singleLotId : ownSelectedLot;
+  const setSelectedLot = useCallback((lotId: number | null) => {
+    if (onSelectLot) onSelectLot(lotId); else setOwnSelectedLot(lotId);
+  }, [onSelectLot]);
   // Object identity distinguishes A -> B -> A, including callbacks from writes
   // started during the first visit. Cleanup also invalidates an unmounted view.
-  const selection = useMemo(() => ({ lotId: selectedLot, tripId, leg }), [selectedLot, tripId, leg]);
+  const selection = useMemo(() => ({ lotId: selectedLot, tripId, leg: tripLeg }), [selectedLot, tripId, tripLeg]);
   const activeSelection = useRef<typeof selection | null>(null);
   const lineRead = useRef<AbortController | null>(null);
   const costRead = useRef<AbortController | null>(null);
@@ -209,6 +246,8 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
   const loadError = linesError ?? costsError;
   const lotLoading = linesLoading || costsLoading;
   const [lines, setLines] = useState<LotLine[]>([]);
+  // Counts published line reads, so the location strip re-reads with them.
+  const [lineReads, setLineReads] = useState(0);
   const [costs, setCosts] = useState<AcquisitionCost[]>([]);
   const [conditions, setConditions] = useState<Cond[]>([]);
   const [csvOpen, setCsvOpen] = useState(false);
@@ -227,22 +266,21 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
     }
   }, []);
 
-  // lot-header dialog (create + edit share fields; editingLotId === null => create)
+  // The lot header dialog (LotDialog); a null lot creates one on this trip.
   const [lotDialogOpen, setLotDialogOpen] = useState(false);
-  const [editingLotId, setEditingLotId] = useState<number | null>(null);
-  const [cDate, setCDate] = useState(new Date().toISOString().slice(0, 10));
-  const [cShop, setCShop] = useState("");
-  const [cCurrency, setCCurrency] = useState(LEG_DEFAULTS[leg].currency);
-  const [cTotal, setCTotal] = useState("");
-  // Lot-dialog counterpart of the per-line tax-free entry toggle.
-  const [cTaxFree, setCTaxFree] = useState(false);
-  const [cFx, setCFx] = useState(LEG_DEFAULTS[leg].fx);
+  const [dialogLot, setDialogLot] = useState<Lot | null>(null);
+  // A lot saved from a trip page that now arrives another way (a partner, or
+  // already here) leaves the trip's list, so say where it went.
+  const [movedLotId, setMovedLotId] = useState<number | null>(null);
   const { rateFor } = useFxRate();
 
   // Sale cart: build a sale lot by adding specific finalized lines (from any lot
   // in this leg), each PINNED to its exact line, then finalize with per-card
   // prices. Export sells in JP (JPY), import in the US (USD) by default.
-  const [cart, setCart] = useState<{ line: LotLine; qty: number; price: string }[]>([]);
+  // Each entry keeps its lot's leg: on the Lots page the cart can span lots of
+  // both legs, and the sale is filed under the first one (a label only since
+  // backend 000501; COGS comes from each line's own lot).
+  const [cart, setCart] = useState<{ line: LotLine; qty: number; price: string; leg: Leg }[]>([]);
   const [saleOpen, setSaleOpen] = useState(false);
   const [saleCcy, setSaleCcy] = useState("USD");
   const [saleFx, setSaleFx] = useState("1");
@@ -254,6 +292,8 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
   // delete) render inline under the lot header instead of a browser alert(),
   // and clear on the next action or when another lot is selected.
   const [lotError, setLotError] = useState<string | null>(null);
+  // The shipment a refused delete names, offered as a link beside the error.
+  const [lotErrorShipment, setLotErrorShipment] = useState<number | null>(null);
   useLayoutEffect(() => {
     activeSelection.current = selection;
     setLines([]);
@@ -261,6 +301,7 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
     setLotRoiLines([]);
     setEconByLine(new Map());
     setLotError(null);
+    setLotErrorShipment(null);
     setLinesError(null);
     setCostsError(null);
     setLinesLoading(false);
@@ -272,9 +313,22 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
     };
   }, [selection]);
   const isCurrentSelection = useCallback(() => activeSelection.current === selection, [selection]);
-  const setCurrentLotError = useCallback((message: string | null) => {
-    if (isCurrentSelection()) setLotError(message);
+  const setCurrentLotError = useCallback((message: string | null, shipmentId: number | null = null) => {
+    if (!isCurrentSelection()) return;
+    setLotError(message);
+    setLotErrorShipment(shipmentId);
   }, [isCurrentSelection]);
+  // A delete the shipment guard refused (SQLSTATE 23503, backend 000723) says
+  // which shipment holds the card and what to do; anything else verbatim.
+  const reportDeleteError = useCallback((error: { message: string }, what: "line" | "lot") => {
+    const block = parseShipmentDeleteBlock(error);
+    if (!block) { setCurrentLotError(error.message); return; }
+    const status = t(`shipments.status.${block.status}` as TranslationKey);
+    const key = what === "line"
+      ? (block.moved ? "location.deleteLineMoved" : "location.deleteLineInShipment")
+      : (block.moved ? "location.deleteLotMoved" : "location.deleteLotInShipment");
+    setCurrentLotError(t(key, { shipment: block.shipmentId, status }), block.shipmentId);
+  }, [setCurrentLotError, t]);
 
   // Every draft-lot write in flight (line and cost add / edit / remove).
   // Finalize reads the lines and costs the moment it runs, so it waits for
@@ -294,14 +348,17 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
     ln.kind === "sealed" ? "pokemon_sealed" : ln.table === "mtg_lot_lines" ? "mtg" : "pokemon";
   const cartKey = (ln: LotLine) => `${ln.table}-${ln.line_id}`;
   const inCart = (ln: LotLine) => cart.some((c) => cartKey(c.line) === cartKey(ln));
-  const addToCart = (ln: LotLine) => { if (!inCart(ln)) setCart((c) => [...c, { line: ln, qty: 1, price: "" }]); };
+  const addToCart = (ln: LotLine) => {
+    if (!inCart(ln)) setCart((c) => [...c, { line: ln, qty: 1, price: "", leg: lot?.leg === "export" ? "export" : "import" }]);
+  };
+  const saleLeg: Leg = cart[0]?.leg ?? tripLeg ?? "import";
   const removeFromCart = (ln: LotLine) => setCart((c) => c.filter((x) => cartKey(x.line) !== cartKey(ln)));
   const patchCart = (ln: LotLine, patch: Partial<{ qty: number; price: string }>) =>
     setCart((c) => c.map((x) => (cartKey(x.line) === cartKey(ln) ? { ...x, ...patch } : x)));
 
   function openSaleLot() {
     setSaleError(null);
-    const ccy = leg === "export" ? "JPY" : "USD";
+    const ccy = saleLeg === "export" ? "JPY" : "USD";
     setSaleCcy(ccy);
     const r = rateFor(ccy);
     setSaleFx(ccy === "USD" ? "1" : r != null ? fmtRate(r) : "0.0067");
@@ -346,7 +403,7 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
       const { error } = await createClient().rpc("record_lot_sale", {
         p_items: pinnedItems,
         p_sold_at: saleDate,
-        p_leg: leg,
+        p_leg: saleLeg,
         p_orig_currency: ccy === "USD" ? null : ccy,
         p_fx_rate: Number(saleFx) || 1,
         p_platform_label: salePlatform.trim() || null,
@@ -364,15 +421,6 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
     return ok;
   }
 
-  // For a NEW lot, default the FX field to the live market rate for the chosen
-  // currency. Skip when editing (editingLotId set) so an existing lot keeps the
-  // rate it was recorded at.
-  useEffect(() => {
-    if (editingLotId !== null) return;
-    const r = rateFor(cCurrency);
-    if (r !== null) setCFx(fmtRate(r));
-  }, [cCurrency, editingLotId, rateFor]);
-
   // add-card search state
   const [searchGame, setSearchGame] = useState<LotItemCatalog>("pokemon");
   const [search, setSearch] = useState("");
@@ -385,20 +433,37 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
   const [costFx, setCostFx] = useState("");
   const [costNote, setCostNote] = useState("");
 
+  // Only the newest lots read publishes: on the Lots page a slow answer for
+  // the lot selected before would otherwise replace the current lot's row and
+  // blank the panel.
+  const lotsRead = useRef(0);
   const fetchLots = useCallback(async () => {
+    const read = ++lotsRead.current;
     const supabase = createClient();
+    if (tripId == null || tripLeg == null) {
+      // The Lots page: just the lot it handed in.
+      if (singleLotId == null) { setLots([]); setSingleMissing(false); return; }
+      const { data, error } = await supabase.from("acquisition_lots").select(LOT_COLUMNS).eq("lot_id", singleLotId);
+      if (read !== lotsRead.current) return;
+      setLots((data as Lot[]) ?? []);
+      setSingleMissing(!error && (data ?? []).length === 0);
+      return;
+    }
     const { data } = await supabase
       .from("acquisition_lots")
-      .select("lot_id, leg, acquired_at, shop_label, orig_currency, total_cost_orig, fx_rate_used, total_cost_usd, lines_imported")
+      .select(LOT_COLUMNS)
       .eq("trip_id", tripId)
-      .eq("leg", leg)
+      .eq("leg", tripLeg)
       .order("acquired_at", { ascending: true });
+    if (read !== lotsRead.current) return;
     setLots((data as Lot[]) ?? []);
     // Leg-level rollup covers every lot on this leg of the trip, including lots
     // the operator has not opened, so the strip does not change as they click
     // around.
-    setLegRoi(rollupRoi(await fetchRoiLines({ tripId, leg })));
-  }, [tripId, leg]);
+    const legLines = await fetchRoiLines({ tripId, leg: tripLeg });
+    if (read !== lotsRead.current) return;
+    setLegRoi(rollupRoi(legLines));
+  }, [tripId, tripLeg, singleLotId]);
 
   const fetchConditions = useCallback(async () => {
     const supabase = createClient();
@@ -470,12 +535,18 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
     // view only returns finalized JP lines, so non-JP or draft lots get nothing
     // and the loaded figure simply doesn't render. Keyed by (game, line_id)
     // because line_id is only unique within its own table.
-    const ovh = await selectAll<{ game: string; line_id: number; overhead_alloc_usd: number; loaded_cost_usd: number }>(
+    // Since backend 000723 the view has one row per line AND trip: a line
+    // bought on one trip and hand-carried home on another trip's shipment is
+    // in both pools. Its share is the sum of its rows (landed_overhead_alloc_v
+    // sums them the same way), and its loaded cost is its landed cost plus
+    // that sum, never the sum of the rows' loaded costs, which would count the
+    // landed cost twice.
+    const ovh = await selectAll<{ game: string; line_id: number; trip_id: number; overhead_alloc_usd: number }>(
       () => lotQuery(signal, () => supabase
         .from("trip_overhead_alloc_v")
-        .select("game, line_id, overhead_alloc_usd, loaded_cost_usd")
+        .select("game, line_id, trip_id, overhead_alloc_usd")
         .eq("lot_id", lotId)),
-      ["game", "line_id"],
+      ["game", "line_id", "trip_id"],
     );
     if (ovh.length) {
       const tableToGame: Record<string, string> = {
@@ -483,13 +554,17 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
         mtg_lot_lines: "mtg",
         pokemon_sealed_lot_lines: "pokemon_sealed",
       };
-      const ovhMap = new Map<string, { overhead: number; loaded: number }>();
+      const ovhMap = new Map<string, number>();
       for (const o of ovh) {
-        ovhMap.set(`${o.game}:${o.line_id}`, { overhead: Number(o.overhead_alloc_usd), loaded: Number(o.loaded_cost_usd) });
+        const key = `${o.game}:${o.line_id}`;
+        ovhMap.set(key, (ovhMap.get(key) ?? 0) + Number(o.overhead_alloc_usd));
       }
       for (const ln of out) {
-        const hit = ovhMap.get(`${tableToGame[ln.table] ?? ln.table}:${ln.line_id}`);
-        if (hit) { ln.overheadAllocUsd = hit.overhead; ln.loadedCostUsd = hit.loaded; }
+        const overhead = ovhMap.get(`${tableToGame[ln.table] ?? ln.table}:${ln.line_id}`);
+        if (overhead != null) {
+          ln.overheadAllocUsd = Math.round(overhead * 100) / 100;
+          ln.loadedCostUsd = Math.round((Number(ln.allocated_cost_usd) + overhead) * 100) / 100;
+        }
       }
     }
     // Fetched alongside the lines (not in its own effect) so a sale that moves
@@ -534,6 +609,7 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
       if (!current()) return;
       // Publish the related quantities and financial evidence together.
       setLines(snapshot.lines);
+      setLineReads((n) => n + 1);
       setLotRoiLines(snapshot.roiLines);
       setEconByLine(snapshot.economics);
     } catch (error) {
@@ -566,18 +642,20 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
     await refreshOpenLots();
   }, [loadCosts, loadLines, refreshOpenLots]);
 
-  useEffect(() => { fetchLots(); fetchConditions(); }, [fetchLots, fetchConditions]);
-  useEffect(() => { setSelectedLot(null); }, [leg]);
+  useEffect(() => { fetchConditions(); }, [fetchConditions]);
+  useEffect(() => { fetchLots(); }, [fetchLots]);
+  useEffect(() => { if (!single) setOwnSelectedLot(null); }, [tripLeg, single]);
   useEffect(() => {
     if (selectedLot) void Promise.all([loadLines(selectedLot), loadCosts(selectedLot)]);
   }, [selectedLot, loadCosts, loadLines]);
 
   useEffect(() => {
+    if (single) return;
     if (selectedLot === null && lots.length > 0) {
       const draft = lots.find((l) => !l.lines_imported);
-      setSelectedLot((draft ?? lots[lots.length - 1]).lot_id);
+      setOwnSelectedLot((draft ?? lots[lots.length - 1]).lot_id);
     }
-  }, [lots, selectedLot]);
+  }, [lots, selectedLot, single]);
 
   const lot = lots.find((l) => l.lot_id === selectedLot) ?? null;
   const defaultCondition = conditions.find((c) => c.code === "NM")?.condition_id ?? conditions[0]?.condition_id;
@@ -816,60 +894,33 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
   }, [dSearch, searchGame]);
 
   function openCreate() {
-    setEditingLotId(null);
-    setCDate(new Date().toISOString().slice(0, 10));
-    setCShop(""); setCCurrency(LEG_DEFAULTS[leg].currency); setCTotal(""); setCFx(LEG_DEFAULTS[leg].fx);
+    setDialogLot(null);
+    setMovedLotId(null);
     setLotDialogOpen(true);
   }
   function openEditLot(l: Lot) {
-    setEditingLotId(l.lot_id);
-    setCDate(l.acquired_at);
-    setCShop(l.shop_label ?? "");
-    setCCurrency(l.orig_currency);
-    setCTotal(l.total_cost_orig == null ? "" : String(l.total_cost_orig));
-    setCFx(String(l.fx_rate_used));
+    setDialogLot(l);
+    setMovedLotId(null);
     setLotDialogOpen(true);
   }
 
-  async function saveLot() {
-    const supabase = createClient();
-    const fx = Number(cFx) || 1;
-    // The lot total is optional: a blank stays null (finalize derives it from
-    // the priced lines, or blocks if any line is blank). Only a typed value is
-    // stored as the direct-purchase source fact.
-    const hasTotal = cTotal.trim() !== "";
-    // Same 税込 -> 税抜 treatment as the per-line prices when the lot dialog's
-    // tax-free box is ticked (JPY lots only).
-    const totalOrig = hasTotal
-      ? (cTaxFree && cCurrency.trim().toUpperCase() === "JPY"
-          ? Math.round((Number(cTotal) / 1.10) * 100) / 100
-          : Number(cTotal))
-      : null;
-    const payload = {
-      leg, acquired_at: cDate, shop_label: cShop || null,
-      orig_currency: cCurrency.toUpperCase(), total_cost_orig: totalOrig,
-      fx_rate_used: fx,
-      total_cost_usd: totalOrig == null ? null : Math.round(totalOrig * fx * 100) / 100,
-    };
-    if (editingLotId) {
-      const ok = await save(() => supabase.from("acquisition_lots").update(payload).eq("lot_id", editingLotId));
-      if (!ok) return;
-      setLotDialogOpen(false);
-      await fetchLots();
-    } else {
-      let newId: number | undefined;
-      const ok = await save(async () => {
-        const { data, error } = await supabase
-          .from("acquisition_lots").insert({ trip_id: tripId, ...payload }).select("lot_id").single();
-        if (data) newId = (data as { lot_id: number }).lot_id;
-        return { error };
-      });
-      if (!ok) return;
-      setLotDialogOpen(false);
-      await fetchLots();
-      await refreshOpenLots();
-      if (newId) setSelectedLot(newId);
+  // The dialog's write has succeeded. Point at the saved lot first and
+  // refresh last, so a refresh that fails (and is reported in the dialog as a
+  // refresh failure) never loses where the lot went.
+  async function lotSaved(lotId: number, arrival: Arrival) {
+    const created = dialogLot === null;
+    // A trip page lists its own trip's lots only; a lot whose trip is now
+    // another, or none, lives on the Lots page.
+    const onThisTrip = single || arrivalColumns(arrival).trip_id === tripId;
+    if (!onThisTrip) {
+      setMovedLotId(lotId);
+      if (selectedLot === lotId) setSelectedLot(null);
+    } else if (created) {
+      setSelectedLot(lotId);
     }
+    onLotsChanged?.();
+    if (created) await refreshOpenLots();
+    await fetchLots();
   }
 
   async function addLine(hit: SearchHit) {
@@ -926,7 +977,7 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
     setCurrentLotError(null);
     const supabase = createClient();
     const { error } = await trackLotWrite(supabase.from(line.table).delete().eq("line_id", line.line_id));
-    if (error) setCurrentLotError(error.message);
+    if (error) reportDeleteError(error, "line");
     if (selectedLot) await reloadLot(selectedLot);
     bumpOwnedInventory();
   }
@@ -1039,6 +1090,7 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
       return;
     }
     await fetchLots();
+    onLotsChanged?.();
     await reloadLot(selectedLot);
     bumpOwnedInventory();
   }
@@ -1050,6 +1102,7 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
     const { error } = await supabase.rpc("unfinalize_acquisition_lot", { p_lot_id: selectedLot });
     if (error) { setCurrentLotError(error.message); return; } // e.g. "void those sales first"
     await fetchLots();
+    onLotsChanged?.();
     await reloadLot(selectedLot);
     bumpOwnedInventory();
   }
@@ -1062,23 +1115,47 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
     setDelLotOpen(false);
     const supabase = createClient();
     // Lot lines cascade on delete; the DB blocks deletion of a lot whose lines
-    // have already been sold (sale layers reference them), surfaced here.
+    // have already been sold (sale layers reference them) or that a shipment
+    // carries (backend 000723), surfaced here.
     const { error } = await supabase.from("acquisition_lots").delete().eq("lot_id", lotId);
-    if (error) { setCurrentLotError(error.message); return; }
+    if (error) { reportDeleteError(error, "lot"); return; }
     if (isCurrentSelection()) setSelectedLot(null);
     await fetchLots();
+    onLotsChanged?.();
     await refreshOpenLots();
     bumpOwnedInventory();
   }
 
+  // How the lot's stock gets home (backend 000723).
+  const arrivalText = (l: Lot) => {
+    const { key, params } = arrivalLabel(arrivalOf(l), {
+      trip: (id) => trips.find((tr) => tr.trip_id === id)?.name ?? `#${id}`,
+      place: (id) => placeName(places, id) ?? `#${id}`,
+    });
+    return t(key, params);
+  };
+
   return (
     <div className="min-w-0 space-y-4">
-      <div className="flex items-center justify-between">
-        <h2 className="text-base font-semibold">{t((leg === "export" ? "trips.exportLots" : "trips.importLots") as TranslationKey)}</h2>
-        <Button size="sm" onClick={openCreate}>
-          <Plus className="size-4 mr-1" />{t("trips.newLot")}
-        </Button>
-      </div>
+      {!single && (
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-semibold">{t((tripLeg === "export" ? "trips.exportLots" : "trips.importLots") as TranslationKey)}</h2>
+          <Button size="sm" onClick={openCreate}>
+            <Plus className="size-4 mr-1" />{t("trips.newLot")}
+          </Button>
+        </div>
+      )}
+
+      {movedLotId != null && (
+        <div role="status" className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm">
+          <span>{t("arrival.movedOffTrip", { id: movedLotId })}</span>
+          {nav && (
+            <Button variant="outline" size="sm" className="min-h-11 sm:min-h-8" onClick={() => nav.openLot(movedLotId)}>
+              {t("lots.openLot", { id: movedLotId })}
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* Sale cart: cards added from any lot in this leg, pinned to their lines. */}
       {cart.length > 0 && (
@@ -1093,9 +1170,9 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
       )}
 
       {/* Leg level: every lot on this leg of the trip, opened or not. */}
-      <TheoreticalRoiSummary summary={legRoi} label={t(leg === "import" ? "roi.legImport" : "roi.legExport")} />
+      {!single && <TheoreticalRoiSummary summary={legRoi} label={t(tripLeg === "import" ? "roi.legImport" : "roi.legExport")} />}
 
-      <div className="flex flex-wrap gap-2">
+      {!single && <div className="flex flex-wrap gap-2">
         {lots.map((l) => (
           <button
             key={l.lot_id}
@@ -1112,9 +1189,13 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
           </button>
         ))}
         {lots.length === 0 && <p className="text-sm text-muted-foreground">{t("trips.noLots")}</p>}
-      </div>
+      </div>}
 
-      {lots.length > 0 && !lot && (
+      {single && singleMissing && singleLotId != null && (
+        <p className="text-sm text-muted-foreground">{t("lots.notFound", { id: singleLotId })}</p>
+      )}
+
+      {!single && lots.length > 0 && !lot && (
         <p className="text-sm text-muted-foreground">{t("trips.selectLotHint")}</p>
       )}
 
@@ -1123,6 +1204,12 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <div className="font-medium">{lot.shop_label || formatDate(lot.acquired_at, language)}</div>
+              <div className="text-xs text-muted-foreground" data-testid="lot-arrival">
+                {t("lots.lotNumber", { id: lot.lot_id })} · {arrivalText(lot)}
+              </div>
+              {!lot.lines_imported && lot.origin_place_id != null && (
+                <div className="text-xs text-amber-600 dark:text-amber-400">{t("location.finalizeBeforeShipping")}</div>
+              )}
               <div className="text-xs text-muted-foreground">
                 {t("trips.directPurchase")}{" "}
                 {lot.total_cost_usd == null
@@ -1166,7 +1253,7 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
                 </>
               )}
               <AlertDialog open={delLotOpen} onOpenChange={setDelLotOpen}>
-                <AlertDialogTrigger render={<Button variant="outline" size="sm" />}>
+                <AlertDialogTrigger render={<Button variant="outline" size="sm" aria-label={t("trips.deleteLot")} />}>
                   <Trash2 className="size-4" />
                 </AlertDialogTrigger>
                 <AlertDialogContent>
@@ -1176,12 +1263,14 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
                   </AlertDialogHeader>
                   <AlertDialogFooter>
                     <AlertDialogCancel>{t("trips.cancel")}</AlertDialogCancel>
-                    <AlertDialogAction onClick={() => deleteLot(lot.lot_id)}>{t("trips.delete")}</AlertDialogAction>
+                    <AlertDialogAction onClick={() => deleteLot(lot.lot_id)}>{t("trips.deleteLot")}</AlertDialogAction>
                   </AlertDialogFooter>
                 </AlertDialogContent>
               </AlertDialog>
             </div>
           </div>
+
+          <LotLocationStrip key={lot.lot_id} lotId={lot.lot_id} version={lineReads} />
 
           {lotLoading && <p role="status" className="text-xs text-muted-foreground">{t("common.loading")}</p>}
           {loadError && <div role="alert" className="flex items-center gap-2 text-xs text-destructive">
@@ -1189,6 +1278,11 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
             <Button variant="outline" size="sm" onClick={() => reloadLot(lot.lot_id)}>{t("common.retry")}</Button>
           </div>}
           {lotError && <p role="alert" className="text-xs text-destructive">{lotError}</p>}
+          {lotError && lotErrorShipment != null && nav && (
+            <Button variant="outline" size="sm" className="min-h-11 sm:min-h-8" onClick={() => nav.openShipment(lotErrorShipment)}>
+              <Truck className="mr-1 size-4" />{t("shipments.openShipment", { id: lotErrorShipment })}
+            </Button>
+          )}
 
           <LotReceipts lotId={lot.lot_id} />
 
@@ -1750,40 +1844,14 @@ export default function LotManager({ tripId, leg }: { tripId: number; leg: Leg }
         </div>
       )}
 
-      <Dialog open={lotDialogOpen} onOpenChange={setLotDialogOpen}>
-        <DialogContent className="sm:max-w-sm">
-          <DialogHeader><DialogTitle>{editingLotId ? t("trips.editLot") : t("trips.newLot")}</DialogTitle></DialogHeader>
-          <FieldGroup>
-            <Field><Label>{t("trips.lotDate")}</Label>
-              <Input type="date" value={cDate} onChange={(e) => setCDate(e.target.value)} /></Field>
-            <Field><Label>{t("trips.lotShop")}</Label>
-              <Input value={cShop} onChange={(e) => setCShop(e.target.value)} /></Field>
-            <Field><Label>{t("trips.lotCurrency")}</Label>
-              <Input value={cCurrency} onChange={(e) => setCCurrency(e.target.value)} /></Field>
-            <Field><Label>{t("trips.lotTotalOptional")}</Label>
-              <Input type="number" value={cTotal} onChange={(e) => setCTotal(e.target.value)} /></Field>
-            {cCurrency.trim().toUpperCase() === "JPY" && (
-              <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                <input type="checkbox" checked={cTaxFree} onChange={(e) => setCTaxFree(e.target.checked)} />
-                {t("trips.taxFreeTotal")}
-              </label>
-            )}
-            <Field><Label>{t("trips.fxRate")}</Label>
-              <Input type="number" value={cFx} onChange={(e) => setCFx(e.target.value)} /></Field>
-            <p className="text-xs text-muted-foreground">
-              {cTotal.trim() === ""
-                ? t("trips.lotTotalOptionalHint")
-                : t("trips.usdComputed", { usd: formatUsd(Number(cTotal) * Number(cFx) || 0) })}
-            </p>
-          </FieldGroup>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setLotDialogOpen(false)}>{t("trips.cancel")}</Button>
-            <Button disabled={saving} onClick={saveLot}>
-              {saving ? <Loader2 className="size-4 animate-spin" /> : (editingLotId ? t("trips.saveChanges") : t("trips.save"))}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <LotDialog
+        open={lotDialogOpen}
+        onOpenChange={setLotDialogOpen}
+        lot={dialogLot}
+        tripId={tripId}
+        leg={tripLeg}
+        onSaved={lotSaved}
+      />
 
       <Dialog open={saleOpen} onOpenChange={setSaleOpen}>
         <DialogContent className="sm:max-w-md">

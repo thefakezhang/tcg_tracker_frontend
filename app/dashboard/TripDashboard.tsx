@@ -18,6 +18,7 @@ import { Field, FieldGroup } from "@/components/ui/field";
 import { Badge } from "@/components/ui/badge";
 import { useTranslation, type TranslationKey } from "@/lib/i18n";
 import { useSaving } from "@/lib/use-saving";
+import { formatMutationError } from "@/lib/mutation-error";
 import { useTrips } from "./TripContext";
 import { readUrlParam, writeUrlParam } from "./UrlStateSync";
 import ImportTab from "./trip/ImportTab";
@@ -38,6 +39,7 @@ export default function TripDashboard({ tripId }: { tripId: number }) {
 
   const [editOpen, setEditOpen] = useState(false);
   const [delOpen, setDelOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   // The tab is a leaf URL param (?tab=...) so a trip's Sales/Watchlist/... can
   // be linked and survives reload; UrlStateSync drops it when the trip changes.
   const [tab, setTab] = useState(() => readUrlParam("tab") ?? "import");
@@ -101,7 +103,19 @@ export default function TripDashboard({ tripId }: { tripId: number }) {
                     // tick — so base-ui has committed the close and released the
                     // body pointer-events lock before this dashboard unmounts.
                     setDelOpen(false);
-                    await deleteTrip(tripId);
+                    setDeleteError(null);
+                    try {
+                      await deleteTrip(tripId);
+                    } catch (e) {
+                      // A hand-carried shipment holds the trip (foreign key
+                      // shipments_trip_id_fkey); say so instead of the
+                      // constraint's name.
+                      const { code, message } = (e ?? {}) as { code?: string; message?: string };
+                      setDeleteError(code === "23503" && /shipments_trip_id_fkey/.test(message ?? "")
+                        ? t("trips.deleteBlockedByShipment")
+                        : formatMutationError(e));
+                      return;
+                    }
                     setTimeout(() => setActiveTripId(0), 0);
                   }}
                 >
@@ -112,6 +126,7 @@ export default function TripDashboard({ tripId }: { tripId: number }) {
           </AlertDialog>
         </div>
       </div>
+      {deleteError && <p role="alert" className="text-xs text-destructive">{deleteError}</p>}
 
       {/* Controlled + lazy: only the active tab mounts, so opening a trip
           fires one tab's queries instead of all five at once (which overloaded

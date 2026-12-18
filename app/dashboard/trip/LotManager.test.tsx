@@ -2,7 +2,9 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SWRConfig } from "swr";
 import { LanguageProvider } from "../LanguageContext";
+import { TripProvider } from "../TripContext";
 import LotManager from "./LotManager";
 import { fetchRoiLines } from "../theoretical-roi";
 
@@ -116,7 +118,13 @@ beforeEach(() => {
   localStorage.clear();
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-function mount() { return render(<LanguageProvider><LotManager tripId={7} leg="import" /></LanguageProvider>); }
+function mount() {
+  return render(
+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+      <LanguageProvider><TripProvider><LotManager tripId={7} leg="import" /></TripProvider></LanguageProvider>
+    </SWRConfig>,
+  );
+}
 async function selectLot(name: "A" | "B") {
   fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^Lot ${name} USD`) }));
 }
@@ -415,5 +423,148 @@ describe("optional ROI read cancellation", () => {
     await rejected;
     expect(requests).toHaveLength(1);
     expect(requests[0].signal).toBe(controller.signal);
+  });
+});
+
+// Answer some requests in a test, leaving the rest to the default transport.
+function route(handler: (url: URL, init?: RequestInit) => Promise<Response> | undefined) {
+  const base = mocks.fetch.getMockImplementation()!;
+  mocks.fetch.mockImplementation((input: string, init?: RequestInit) => handler(new URL(input), init) ?? base(input, init));
+}
+const call = (path: string, method = "POST") => mocks.fetch.mock.calls.find(
+  ([input, init]) => new URL(input).pathname.endsWith(path) && (init?.method ?? "GET") === method,
+);
+
+// Dual-mode sourcing (backend 000723): a lot no longer has to belong to a
+// trip, and a lot or line a shipment carries cannot be deleted.
+describe("How a lot arrives, and lots a shipment holds", () => {
+  const PLACES = [
+    { place_id: 1, kind: "home", partner_id: null, name: "Home", region: "NA", active: true },
+    { place_id: 2, kind: "partner", partner_id: 1, name: "Partner A", region: "JP", active: true },
+  ];
+
+  it("creates a partner's lot with no trip, its origin in the same insert", async () => {
+    route((url, init) => {
+      if (url.pathname.endsWith("/stock_places")) return Promise.resolve(response(PLACES));
+      if (url.pathname.endsWith("/acquisition_lots") && init?.method === "POST") return Promise.resolve(response({ lot_id: 77 }, 201));
+      return undefined;
+    });
+    mount();
+    await screen.findByText("Card A");
+    fireEvent.click(screen.getByRole("button", { name: "New Lot" }));
+    // From a trip page the lot starts on that trip.
+    expect((await screen.findByRole("radio", { name: "On a trip" })).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("radio", { name: "Via a partner" }));
+    await waitFor(() => expect((screen.getByRole("combobox", { name: "Partner" }) as HTMLSelectElement).value).toBe("2"));
+    fireEvent.change(screen.getByLabelText("FX rate to USD"), { target: { value: "0.0065" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Lot #77 arrives another way now, so it is listed on the Lots page instead of this trip.");
+    expect(JSON.parse(String(call("/acquisition_lots")![1]!.body))).toMatchObject({
+      leg: "import", trip_id: null, origin_place_id: 2, orig_currency: "JPY", fx_rate_used: 0.0065,
+    });
+    expect(call("/rpc/set_lot_origin")).toBeUndefined();
+  });
+
+  it("keeps a lot with both a trip and a partner on its trip page after an unchanged save", async () => {
+    Object.assign(lots.find((lot) => lot.lot_id === 1)!, { lines_imported: false, trip_id: 7, origin_place_id: 2 });
+    route((url, init) => {
+      if (url.pathname.endsWith("/stock_places")) return Promise.resolve(response(PLACES));
+      if (url.pathname.endsWith("/acquisition_lots") && init?.method === "PATCH") return Promise.resolve(new Response(null, { status: 204 }));
+      return undefined;
+    });
+    try {
+      mount();
+      await screen.findByText("Card A");
+      expect(screen.getByTestId("lot-arrival").textContent).toContain("Via Partner A, bought on #7");
+      fireEvent.click(screen.getByRole("button", { name: "Edit lot" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(call("/acquisition_lots", "PATCH")).toBeDefined());
+      const patch = JSON.parse(String(call("/acquisition_lots", "PATCH")![1]!.body));
+      expect(patch).not.toHaveProperty("trip_id");
+      expect(patch).not.toHaveProperty("origin_place_id");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(screen.queryByText(/arrives another way now/)).toBeNull();
+    } finally {
+      Object.assign(lots.find((lot) => lot.lot_id === 1)!, { trip_id: undefined, origin_place_id: undefined });
+    }
+  });
+
+  it("says which shipment holds a lot it cannot delete", async () => {
+    route((url, init) => (url.pathname.endsWith("/acquisition_lots") && init?.method === "DELETE"
+      ? Promise.resolve(response({
+        code: "23503", details: null, hint: null,
+        message: "lot 1 line 100 is in shipment 5 (sent): remove it from the shipment before deleting it",
+      }, 409))
+      : undefined));
+    mount();
+    await screen.findByText("Card A");
+    fireEvent.click(screen.getByRole("button", { name: "Delete lot" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete lot" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("A card in this lot is in shipment #5 (Sent). Remove the lot from the shipment before deleting it.");
+  });
+
+  it("says a draft line's copies moved when its shipment was received", async () => {
+    lots.find((lot) => lot.lot_id === 1)!.lines_imported = false;
+    route((url, init) => (url.pathname.endsWith("/pokemon_lot_lines") && init?.method === "DELETE"
+      ? Promise.resolve(response({
+        code: "23503", details: null, hint: null,
+        message: "lot 1 line 100 is in shipment 5, which is received: its units moved, so the line cannot be deleted",
+      }, 409))
+      : undefined));
+    mount();
+    const row = (await screen.findByText(/Card A/)).closest("tr")!;
+    fireEvent.click(within(row).getAllByRole("button").at(-1)!);
+    await waitFor(() => expect(screen.getByRole("alert").textContent)
+      .toBe("This card is in shipment #5 (Received). Its copies have moved, so it cannot be deleted."));
+  });
+});
+
+// The Lots page hands one lot in at a time. A slow answer for the lot selected
+// before must not replace the current lot and blank the panel.
+describe("The Lots page's single lot", () => {
+  function SingleLot({ lotId }: { lotId: number }) {
+    return <LotManager lotId={lotId} onSelectLot={() => {}} />;
+  }
+  function mountSingle(lotId: number) {
+    const view = (id: number) => (
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        <LanguageProvider><TripProvider><SingleLot lotId={id} /></TripProvider></LanguageProvider>
+      </SWRConfig>
+    );
+    const result = render(view(lotId));
+    return { select: (id: number) => result.rerender(view(id)) };
+  }
+
+  it("never lets an older lot's late answer replace the current lot", async () => {
+    const slowA = hold("acquisition_lots", 1);
+    const { select } = mountSingle(1);
+    await waitFor(() => expect(slowA.taken).toBe(true));
+    select(2);
+    await screen.findByText("Card B");
+    await act(async () => { slowA.reply([lots.find((lot) => lot.lot_id === 1)]); });
+    await act(async () => { await new Promise((done) => setTimeout(done, 20)); });
+    expect(screen.getByText("Card B")).toBeTruthy();
+    expect(screen.queryByText("Card A")).toBeNull();
+  });
+});
+
+// Since backend 000723 trip_overhead_alloc_v has a row per line and trip: a
+// line bought on one trip and hand-carried home on another's shipment is in
+// both pools. Its share is their sum, on top of its landed cost once.
+describe("A line in two trips' overhead pools", () => {
+  it("adds both shares to its landed cost", async () => {
+    route((url) => (url.pathname.endsWith("/trip_overhead_alloc_v")
+      ? Promise.resolve(response(Number(url.searchParams.get("offset") ?? 0) > 0 ? [] : [
+        { game: "pokemon", line_id: 100, trip_id: 7, overhead_alloc_usd: 1.25 },
+        { game: "pokemon", line_id: 100, trip_id: 8, overhead_alloc_usd: 2.5 },
+      ]))
+      : undefined));
+    mount();
+    const row = (await screen.findByText(/Card A/)).closest("tr")!;
+    // $20.00 landed + $1.25 + $2.50.
+    await waitFor(() => expect(row.textContent).toContain("$23.75"));
+    const read = new URL(call("/trip_overhead_alloc_v", "GET")![0]);
+    expect(read.searchParams.get("order")).toBe("game.asc,line_id.asc,trip_id.asc");
   });
 });
