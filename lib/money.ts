@@ -17,6 +17,17 @@ export function formatUsdWhole(n: number): string {
   return `${(n ?? 0) < 0 && dollars > 0 ? "-" : ""}$${dollars.toLocaleString()}`;
 }
 
+// "+$1.20", "-$1.20", "$0.00" - a signed difference (a spread, a margin, an
+// expectation), where a gain has to read as a gain at a glance. `whole` drops
+// the cents ("+$799") for summaries. Built on formatUsd and formatUsdWhole so
+// the digits cannot drift from theirs; an amount that rounds to zero carries
+// no sign at all.
+export function formatUsdSigned(n: number, whole = false): string {
+  const format = whole ? formatUsdWhole : formatUsd;
+  const text = format(n);
+  return (n ?? 0) > 0 && text !== format(0) ? `+${text}` : text;
+}
+
 // "$1,235" above $100, "$12.34" below — the dense browse-table format, where
 // cents matter on cheap cards and only add noise on expensive ones.
 export function formatUsdCompact(n: number): string {

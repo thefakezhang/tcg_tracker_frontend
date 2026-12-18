@@ -3,7 +3,7 @@ import ViewLoading from "./ViewLoading";
 import { useEffect, useRef, type ReactNode } from "react";
 import {
   Boxes, CalendarDays, ClipboardCheck, DollarSign, Filter, Landmark, Library, PackageOpen,
-  ArrowLeftRight, HandCoins, JapaneseYen, Languages, Map as MapIcon, Receipt, ScanLine, ScanSearch, Send, ShieldCheck, ShoppingBasket, Store, Trophy, Users, Activity, type LucideIcon } from "lucide-react";
+  ArrowLeftRight, HandCoins, JapaneseYen, Languages, Map as MapIcon, Plane, Receipt, ScanLine, ScanSearch, Send, ShieldCheck, ShoppingBasket, Store, Trophy, Users, Activity, type LucideIcon } from "lucide-react";
 import type { TranslationKey } from "@/lib/i18n";
 import { MATCH_REVIEW_SENTINEL, useReviewQueueNavigation } from "./ReviewQueueNavigationContext";
 
@@ -32,6 +32,7 @@ const TwitterBuybacksView = dynamic(() => import("./TwitterBuybacksView"), { loa
 const MercariTab = dynamic(() => import("./MercariTab"), { loading: ViewLoading });
 const MtgMetaView = dynamic(() => import("./MtgMetaView"), { loading: ViewLoading });
 const JapanShopDealsView = dynamic(() => import("./JapanShopDealsView"), { loading: ViewLoading });
+const UsJapanBuysView = dynamic(() => import("./UsJapanBuysView"), { loading: ViewLoading });
 
 function RoutedMatchReviewView() {
   const { target, consumeTarget } = useReviewQueueNavigation();
@@ -78,6 +79,7 @@ export const VIEWS: ViewDef[] = [
   { sentinel: -23, slug: "buybacks", group: "catalog.section", icon: HandCoins, sidebarKey: "buybacks.nav", titleKey: "buybacks.title", render: () => <TwitterBuybacksView key="twitter-buybacks" /> },
   { sentinel: -24, slug: "mtg-meta", group: "catalog.section", icon: Trophy, sidebarKey: "mtgMeta.nav", titleKey: "mtgMeta.title", render: () => <MtgMetaView key="mtg-meta" /> },
   { sentinel: -25, slug: "jp-shop-deals", group: "catalog.section", icon: JapaneseYen, sidebarKey: "jpDeals.nav", titleKey: "jpDeals.title", render: () => <JapanShopDealsView key="jp-shop-deals" /> },
+  { sentinel: -26, slug: "us-jp-buys", group: "catalog.section", icon: Plane, sidebarKey: "usJpBuys.nav", titleKey: "usJpBuys.title", render: () => <UsJapanBuysView key="us-jp-buys" /> },
   { sentinel: -22, slug: "mercari", group: "catalog.section", icon: Store, sidebarKey: "mercari.nav", titleKey: "mercari.tabTitle", render: () => <MercariTab key="mercari" /> },
   // Lives with the curation surfaces: it governs what the image-curation
   // pipeline auto-promotes, so the operator looks for it next to the queues.

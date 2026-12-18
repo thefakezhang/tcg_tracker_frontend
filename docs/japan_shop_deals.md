@@ -2,6 +2,7 @@
 
 The **Japan shop deals** view (`JapanShopDealsView.tsx`, slug `jp-shop-deals`, under Catalog) shows the MTG cards worth buying at the Japanese shops we read: Near Mint asks that clear a US exit, rebuilt twice a day.
 It is the year-round form of the buy list the operator used on Trip 6 (2026-11-30 to 12-10), backend #3200.
+The other direction, cards bought in the US for a Japanese shop's bid, is the US to Japan buys view (`docs/us_japan_buys.md`).
 
 ## Architecture
 
