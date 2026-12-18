@@ -89,11 +89,12 @@ An edit that leaves the arrival unchanged writes neither column, so changing a s
 **The rate.**
 A rate is never assumed. A dollar lot's rate is 1; another currency takes the lot's own rate when an edit returns to it, else the live market rate, else it is left blank to be entered.
 A blank rate (which used to fall back to 1) and a non-dollar lot at rate 1 are refused.
+Only a change of currency resets the rate: choosing another trip or partner in the same currency keeps a rate already entered.
 
 **A save, then a refresh.**
 The save is done when its write returns: a create switches the dialog to that lot at once, so a second Save edits it instead of inserting another.
 Refreshing the page after the save is a separate step.
-If it fails, the dialog says the lot is saved and the page could not refresh, and Save retries the refresh.
+If it fails, the dialog says the lot is saved and the page could not refresh, and Save then sends the lot again as an update and refreshes, never a second insert.
 Saving a lot from a trip page whose trip is now another, or none, takes it off that trip's list, and the page says so and links to it on the Lots page.
 
 **Deleting a trip.**
@@ -150,7 +151,7 @@ The trip Expenses tab and the general Expenses view both read `shipment_id IS NU
 
 - `shipment-model.test.ts`, `lot-location.test.ts`, `lot-arrival.test.ts` and `lots-view-model.test.ts` pin the pure rules: the status moves against the backend's table, cost checks, location sums and filters, availability, and the backend's refusal wording.
 - `ShipmentsView.test.tsx` drives the page through the real Supabase client with a mocked transport: opening a shipment, marking it sent, editing contents, entering a cost without and then with its rate, finalize first, and a conflict.
-- `LotDialog.test.tsx` covers one insert when the refresh after a create fails, the origin and trip in one write, toggling back to the lot's own trip, a lot with both a trip and a partner, and a rate that is cleared rather than carried over.
+- `LotDialog.test.tsx` covers one insert when the refresh after a create fails, the origin and trip in one write, toggling back to the lot's own trip, a lot with both a trip and a partner, a rate that is cleared rather than carried over, and a typed rate kept across a same-currency choice.
 - `LotManager.test.tsx` covers creating a partner's lot, a lot with both columns staying on its trip page, both delete refusals, a stale single-lot read, and a line in two trips' overhead pools.
 - `ExpensesTab.test.tsx` pins the `shipment_id IS NULL` filter, and `TripContext.test.tsx` that a refused trip delete reaches the caller.
 - `npm run test:e2e:sourcing` renders both pages at `app/e2e/sourcing`, beside the real sidebar and inside the dashboard's main pane, at 360, 390, 768 and 1280 pixels, in English and (at 390) Japanese, from made-up data, and checks that no page or dialog scrolls sideways.

@@ -96,8 +96,12 @@ export default function LotDialog({ open, onOpenChange, lot, tripId = null, leg 
     const market = rateFor(ccy);
     return market != null ? fmtRate(market) : "";
   };
+  // Only a change of currency resets the rate. Choosing another trip or
+  // partner in the same currency keeps whatever rate is already entered.
   const applyCurrency = (next: string) => {
+    const unchanged = next.trim().toUpperCase() === currency.trim().toUpperCase();
     setCurrency(next);
+    if (unchanged && fx.trim() !== "") return;
     setFx(rateForCurrency(next, editing));
   };
 
