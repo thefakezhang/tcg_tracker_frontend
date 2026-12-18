@@ -658,6 +658,61 @@ describe("CardBrowser lane sources", () => {
   });
 });
 
+describe("CardBrowser MTG language", () => {
+  it("offers the language control for MTG only", async () => {
+    render(<CardBrowser />);
+    expect(screen.queryByTestId("browser-mtg-language")).toBeNull();
+    cleanup();
+
+    mocks.activeGame = "mtg";
+    render(<CardBrowser />);
+    await act(async () => {});
+    expect(screen.getByTestId("browser-mtg-language").textContent).toContain("cardBrowser.mtgLanguageAll");
+  });
+
+  it("defaults to every language and sends the chosen catalog code to the data hook", async () => {
+    mocks.activeGame = "mtg";
+    render(<CardBrowser />);
+    await act(async () => {});
+    expect(mocks.useCardData).toHaveBeenLastCalledWith(expect.objectContaining({ mtgLanguage: "all" }));
+
+    const trigger = screen.getByTestId("browser-mtg-language");
+    // The same 44px phone target as the other filter menus.
+    expect(trigger.className).toContain("h-11");
+    expect(trigger.className).toContain("sm:h-8");
+    fireEvent.click(trigger);
+    const items = await screen.findAllByRole("menuitemradio");
+    expect(items.map((item) => item.getAttribute("data-language"))).toEqual(["all", "en", "jp"]);
+    for (const item of items) expect(item.className).toContain("min-h-11");
+
+    fireEvent.click(items[2]);
+    await waitFor(() => expect(mocks.useCardData).toHaveBeenLastCalledWith(expect.objectContaining({
+      mtgLanguage: "jp",
+    })));
+    expect(screen.getByTestId("browser-mtg-language").textContent).toContain("cardBrowser.mtgLanguageOnly");
+  });
+
+  it("returns to every language when the game changes", async () => {
+    mocks.activeGame = "mtg";
+    const { rerender } = render(<CardBrowser />);
+    await act(async () => {});
+    fireEvent.click(screen.getByTestId("browser-mtg-language"));
+    fireEvent.click((await screen.findAllByRole("menuitemradio"))[1]);
+    await waitFor(() => expect(mocks.useCardData).toHaveBeenLastCalledWith(expect.objectContaining({
+      mtgLanguage: "en",
+    })));
+
+    mocks.activeGame = "pokemon";
+    rerender(<CardBrowser />);
+    mocks.activeGame = "mtg";
+    rerender(<CardBrowser />);
+    await waitFor(() => expect(mocks.useCardData).toHaveBeenLastCalledWith(expect.objectContaining({
+      activeGame: "mtg",
+      mtgLanguage: "all",
+    })));
+  });
+});
+
 describe("CardBrowser grid selection", () => {
   // The grid is the default on phones and what the operator normally browses in,
   // but selection lived only in the table's checkbox column - so every

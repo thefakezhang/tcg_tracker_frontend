@@ -50,7 +50,7 @@ import { useCardData } from "./use-card-data";
 const options: Parameters<typeof useCardData>[0] = {
   activeGame: "mtg", psaMode: "non-psa", search: "12345", searchCardNumber: "", searchSetCode: "",
   selectedTier: 1, sellRegion: "all", requiredSource: "", sourceSide: "sell", laneSources: null, rarity: null,
-  promosOnly: false, soldEvidenceOnly: false, measuredExitsOnly: false, japanExclusivity: new Set(), mtgTags: new Set(),
+  promosOnly: false, soldEvidenceOnly: false, measuredExitsOnly: false, japanExclusivity: new Set(), mtgTags: new Set(), mtgLanguage: "all",
   cuteOnly: false, minBuyPrice: null, minSellPrice: null, roiFloor: null, roiCeiling: null,
   sortColumn: "roi", sortAsc: false, exitPercentile: 25, page: 0, pageSize: 50,
 };

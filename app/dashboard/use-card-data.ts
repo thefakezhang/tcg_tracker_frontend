@@ -36,6 +36,11 @@ import {
   mtgTagSelectionQueryFilter,
   type MtgTagDimension,
 } from "./mtg-tags";
+import {
+  applyMtgLanguageQuery,
+  mtgSearchLanguageArgs,
+  type MtgLanguageFilter,
+} from "./mtg-language";
 import type { PriceKind } from "@/lib/price-kind";
 import { MEASURED_EXIT_EVIDENCE, type ExitEvidence } from "@/lib/exit-evidence";
 import {
@@ -866,6 +871,8 @@ export function useCardData(options: {
   measuredExitsOnly: boolean;
   japanExclusivity: ReadonlySet<JapanExclusivityDimension>;
   mtgTags: ReadonlySet<MtgTagDimension>;
+  // MTG only: one card language, or "all" (mtg-language.ts).
+  mtgLanguage: MtgLanguageFilter;
   cuteOnly: boolean;
   minBuyPrice: number | null;
   minSellPrice: number | null;
@@ -902,6 +909,7 @@ export function useCardData(options: {
     measuredExitsOnly,
     japanExclusivity,
     mtgTags,
+    mtgLanguage,
     cuteOnly,
     minBuyPrice,
     minSellPrice,
@@ -934,7 +942,7 @@ export function useCardData(options: {
   useEffect(() => {
     fetchPage();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeGame, psaMode, dSearch, dCardNumber, dSetCode, selectedTier, sellRegion, requiredSource, sourceSide, laneKey, rarity, promosOnly, soldEvidenceOnly, measuredExitsOnly, japanExclusivity, mtgTags, cuteOnly, minBuyPrice, minSellPrice, roiFloor, roiCeiling, sortColumn, sortAsc, exitPercentile, page, pageSize]);
+  }, [activeGame, psaMode, dSearch, dCardNumber, dSetCode, selectedTier, sellRegion, requiredSource, sourceSide, laneKey, rarity, promosOnly, soldEvidenceOnly, measuredExitsOnly, japanExclusivity, mtgTags, mtgLanguage, cuteOnly, minBuyPrice, minSellPrice, roiFloor, roiCeiling, sortColumn, sortAsc, exitPercentile, page, pageSize]);
 
   async function fetchPage() {
     if (abortRef.current) abortRef.current.abort();
@@ -1061,6 +1069,10 @@ export function useCardData(options: {
     }
     if (activeGame === "mtg") {
       query = applyMtgTagQuery(query, flatMtg ? null : cardDefTable, mtgTags);
+      // The search RPC below takes the language as p_language instead; this
+      // builder is what both browse paths read, so each counts, sorts and pages
+      // only the chosen language's rows.
+      query = applyMtgLanguageQuery(query, flatMtg ? null : cardDefTable, mtgLanguage);
     }
     query = applySoldEvidenceQuery(query, soldEvidenceOnly);
     query = applyMeasuredExitQuery(query, measuredExitsOnly);
@@ -1159,6 +1171,9 @@ export function useCardData(options: {
             // whitelisted array the function turns into the same OR predicate
             // the browse path builds.
             p_tags: [...mtgTags].map(mtgTagColumn),
+            // Absent for "all", so the default search is the request the
+            // function answered before p_language existed (backend 000724).
+            ...mtgSearchLanguageArgs(mtgLanguage),
             p_sort: sortCol,
             p_ascending: sortAsc,
             p_limit: pageSize,
