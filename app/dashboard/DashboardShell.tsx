@@ -17,6 +17,7 @@ import { AppSidebar } from "./AppSidebar";
 import { viewBySentinel } from "./views";
 import UpcomingEventsStrip from "./UpcomingEventsStrip";
 import SourceStalenessBadge from "./SourceStalenessBadge";
+import { DASHBOARD_MAIN_CLASS } from "./shell-layout";
 
 interface DashboardShellProps {
   user: { email: string; name?: string };
@@ -80,7 +81,7 @@ export function DashboardShell({ user, children }: DashboardShellProps) {
             <AppSidebar user={user} />
             <SidebarInset>
               <DashboardHeader />
-              <main className="min-w-0 p-3 sm:p-6">{children}</main>
+              <main className={DASHBOARD_MAIN_CLASS}>{children}</main>
             </SidebarInset>
           </SidebarProvider>
           </UrlStateSync>
