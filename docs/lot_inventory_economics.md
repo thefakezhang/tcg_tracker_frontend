@@ -43,6 +43,8 @@ The create dialog no longer forces a total, a lot with no total displays "Total 
 ## Component architecture
 
 `LotManager.tsx` owns draft acquisition lots.
+A trip page's Import and Export tabs render it for that trip's lots on that leg; the Lots page renders it for one lot, on a trip or not (see [shipments.md](shipments.md)).
+The lot header dialog (`LotDialog.tsx`) asks how the lot arrives: on a trip, via a partner, or already here.
 It searches Pokémon cards, MTG cards, and Pokémon sealed products directly from their catalog tables.
 Single-card searches keep a grade selector where `0` is raw and `1` through `10` is PSA.
 The selected grade is written with the lot line and remains editable until finalization.

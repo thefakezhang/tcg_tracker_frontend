@@ -201,6 +201,21 @@ app/
     InventoryConsignmentSheet.tsx # Sheet for a holding's consignment state and consignment-sale booking
     InventoryEconomics.tsx # Line-level direct, landed, sale, and profit drill-down under Finances
     InventoryView.tsx     # On-hand inventory browser; consignment mutation and count-reconciliation surface
+    LotsView.tsx          # The Lots page (slug lots): every lot, trip or not, filtered by trip, by where its cards are (lot_line_location_summary_v) and by status; ?lot= opens one in LotManager (docs/shipments.md)
+    lots-view-model.ts    # Lots page row type, filter and ?lot= / ?shipment= params
+    SourcingNavigationContext.tsx # One-shot "open this lot / shipment" across the Lots and Shipments views (sentinels -27, -28)
+    shipments/            # The Shipments page (slug shipments) and its pieces (backend 000723, docs/shipments.md)
+      ShipmentsView.tsx   # List from shipment_summary_v, status filter, conflicts, Places and New shipment
+      ShipmentDetail.tsx  # One shipment: details, the status moves the backend allows, contents by lot
+      ShipmentDetailsDialog.tsx # create_shipment / update_shipment (places fixed once created; a trip means hand_carry)
+      AddLotsDialog.tsx   # What the from place can still send; whole lots or single cards; drafts offered "Finalize first"
+      ShipmentCosts.tsx   # Hand-entered costs (add/update/delete_shipment_cost), never estimated; receipts per cost
+      PlacesDialog.tsx    # Stock places; create_partner, update_partner, create_shop_place
+      LocationConflicts.tsx # lot_line_location_conflicts_v in words, on the Lots and Shipments pages
+      shipment-model.ts   # Shipment rows, status moves, cost checks (pure)
+      lot-location.ts     # Per-lot location sums, location filter, availability, readable backend refusals (pure)
+      line-identity.ts    # (game, line_id) -> card or product identity, chunked and paged
+      use-stock-places.ts # SWR-shared stock places and partners
     JournalEntryDialog.tsx # Manual GL journal entry dialog (gl_post_entry RPC)
     LanguageContext.tsx   # Language state (en/ja), localStorage persisted
     LotPickerContext.tsx  # Open (draft) acquisition lots, so browse surfaces can add cards straight into a lot
@@ -271,11 +286,14 @@ app/
     trip/                 # Per-trip workspace pieces
       CollectrImportDialog.tsx # Imports a Collectr CSV export into a draft lot
       ConsignmentControl.tsx # Per-lot-line consignment set/clear control
-      ExpensesTab.tsx     # Trip expense CRUD; also the global Expenses view (tripId = null)
+      ExpensesTab.tsx     # Trip expense CRUD; also the global Expenses view (tripId = null); shipment costs (shipment_id set) are left to their shipment
       ExportTab.tsx       # Export leg (LotManager with leg='export')
       FullyLoadedCostLabel.tsx # Tooltip-explained "fully loaded cost" label
       ImportTab.tsx       # Import leg (LotManager with leg='import')
-      LotManager.tsx      # Draft acquisition lots: singles, sealed lines, typed costs, finalize
+      LotManager.tsx      # Draft acquisition lots: singles, sealed lines, typed costs, finalize; a trip tab's lots, or one lot for the Lots page
+      LotDialog.tsx       # Lot header dialog: how the lot arrives (trip, partner via set_lot_origin, already here), date, shop, currency, total
+      LotLocationStrip.tsx # Where one lot's cards are and the shipments carrying them
+      lot-arrival.ts      # Arrival choice <-> trip_id / origin_place_id, currency default (pure)
       LotReceipts.tsx     # Receipt photos attached to an acquisition lot (private bucket)
       PnlTab.tsx          # Per-trip P&L by leg (get_trip_pnl RPC)
       SalesTab.tsx        # Records sale lots (shared/item expenses, allocation method), revenue-only bulk sales + history; one entry per card, condition picker in the sale dialogs
@@ -371,6 +389,7 @@ LanguageProvider
         BuyListProvider
           TripProvider
             ReviewQueueNavigationProvider
+              SourcingNavigationProvider
               LotPickerProvider
                 HeaderProvider
                   SidebarProvider
@@ -690,6 +709,14 @@ The mutation sends both the displayed ledger balance and observed count so the b
 - Architecture, goals, non-goals, local authentication guards, and browser acceptance are documented in `docs/lot_inventory_economics.md`.
 - Backend allocation and immutability rules are documented in `docs/inventory_subledger_contract.md` in the backend repository.
 
+### Lots and shipments (dual-mode sourcing, backend 000723)
+
+- A lot no longer has to belong to a trip. The lot dialog (`trip/LotDialog.tsx`) asks how it arrives: on a trip (`trip_id`), via a partner (`origin_place_id`, written only through `set_lot_origin`) or already here (neither).
+- The Lots page (`LotsView.tsx`) lists every lot and filters by trip, by where its cards are (`lot_line_location_summary_v`) and by status; it opens one lot in `LotManager` with `lotId`.
+- The Shipments page (`shipments/`) creates shipments, adds whole lots or single cards, moves them through planned, sent, received, lost and cancelled exactly as the backend allows, and takes costs by hand. Every write is an RPC; the browser only reads the new tables.
+- Costs are never estimated: a cost in another currency needs the rate it was paid at, and the form never fills that rate in. Shipment costs are `trip_expenses` rows with `shipment_id`, which both Expenses views leave out.
+- A draft is never sent to a shipment RPC (the backend refuses it): the page offers "Finalize first". A delete the shipment guard refuses (SQLSTATE 23503) and the location conflicts are shown in words. See `docs/shipments.md`.
+
 ### Card Index link worklist (Needs IDs)
 
 - `CardLinksTab.tsx` is Card Index > Pokemon > **Needs IDs**: the cards no platform can price, because nothing points at them.
@@ -778,6 +805,7 @@ The board renders the secondary line under the p50 and downgrades a bad p50 to w
 - Dashboard navigation is sentinel-based in memory (`activeTripId`: 0 = trips overview, negatives = standalone views, positives = a trip; plus `activeBuylistId`, `activeGame`) and mirrored to the URL by `UrlStateSync` (`url-state.ts` is the pure codec): `/dashboard?view=<slug>` (slug from `views.tsx`), `?trip=<id>&tab=<tab>`, `?buylist=<id>`, `?game=mtg|pokemon_sealed`; no params = Pokémon browse. Leaf params a view owns (`?tab=`, the Arrivals `?shop=` and `?since=`, the Buybacks `?shop=`, the Mercari `?lane=`, `?format=` and `?sort=`) go through `url-params.ts` with `replaceState`, and `UrlStateSync` keeps them only while their selection is unchanged.
   The URL wins on first paint (deep links, reload, bookmarks - `page.tsx` renders nothing until it has been applied so a deep link never flashes the browse view), every context change pushes a history entry so back/forward move between views, and leaf state such as the trip tab is written with `writeUrlParam` (replaceState) and dropped when its owner changes.
   Give every new top-level view a `slug`; give any new leaf sub-state that a user would want to return to a `readUrlParam` / `writeUrlParam` pair.
+  The Lots page's `?lot=` and the Shipments page's `?shipment=` are such pairs; a link from one of those pages to the other sets a one-shot target in `SourcingNavigationContext`, which the target view consumes and writes as its own param.
 `ReviewQueueNavigationContext` carries a one-shot `{ game, source }` target to `RoutedMatchReviewView`; the route captures and consumes it so a later ordinary sidebar visit starts unfiltered.
 - `MatchReviewView` accepts `initialGame` and `initialSource` props.
 Its source predicate remains server-side so the filtered count and pagination describe the same source slice.
@@ -1020,8 +1048,11 @@ The authoritative schema is `docs/schema.md` in the backend repository; this tab
 | `purchase_plan_allocations` | primary or ranked backup customer, demand origin, quantity, price expectation, and lifecycle status |
 | `purchase_plan_lines_v` / `purchase_plan_coverage_v` | card-oriented allocation ledger and customer-oriented demand coverage ledger |
 | `trips` | trip_id (PK), name, status, started_at, ended_at, notes |
-| `trip_expenses` | trip-level overhead expenses (flights, lodging, food); spread analytically by `trip_overhead_alloc_v` |
-| `acquisition_lots` | lot_id (PK), trip_id, leg (import/export), acquired_at, shop_label, frozen FX totals, purchase_plan_id |
+| `trip_expenses` | trip-level overhead expenses (flights, lodging, food); spread analytically by `trip_overhead_alloc_v`; a row with `shipment_id` is a shipment cost (backend 000723) and appears only on its shipment |
+| `acquisition_lots` | lot_id (PK), trip_id (NULL for a lot no trip carries), origin_place_id (NULL = home; a partner's place, set through `set_lot_origin`), leg (import/export), acquired_at, shop_label, frozen FX totals, purchase_plan_id |
+| `partners` / `stock_places` | partners (identity only) and where stock sits: one home row, a place per partner, shops we ship to; written only by `create_partner`, `update_partner`, `create_shop_place` (backend 000723) |
+| `shipments` / `shipment_items` | parcels between two stock places (planned, sent, received, lost, cancelled) and the lot-line quantities they carry; written only by the shipment RPCs, see docs/shipments.md |
+| `shipment_summary_v` / `lot_line_location_summary_v` / `lot_line_location_v` / `lot_line_location_conflicts_v` (views) | one row per shipment for the Shipments page; per lot line, units at home, at places, in transit and lost; per line and place; lines whose location records disagree with the books |
 | `acquisition_costs` / `acquisition_cost_allocations` / `acquisition_lot_finalizations` | typed lot expenses, their exact-cent allocation to lines, and one immutable finalization snapshot per lot |
 | `pokemon_lot_lines` / `mtg_lot_lines` / `pokemon_sealed_lot_lines` | per-game lot lines: catalog identity, quantity, allocated cost, qty_remaining, consigned_qty |
 | `sale_lots` / `sale_lot_items` / `sale_expenses` | immutable bulk-sale source facts, per-item allocated proceeds/COGS/profit, and shared or item-specific selling costs |

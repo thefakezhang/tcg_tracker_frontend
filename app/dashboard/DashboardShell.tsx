@@ -10,6 +10,7 @@ import { BuyListProvider, useBuyList } from "./BuyListContext";
 import { TripProvider, useTrips } from "./TripContext";
 import { LotPickerProvider } from "./LotPickerContext";
 import { ReviewQueueNavigationProvider } from "./ReviewQueueNavigationContext";
+import { SourcingNavigationProvider } from "./SourcingNavigationContext";
 import { ExitBasisProvider } from "./ExitBasisContext";
 import UrlStateSync from "./UrlStateSync";
 import { useTranslation, type TranslationKey } from "@/lib/i18n";
@@ -74,6 +75,7 @@ export function DashboardShell({ user, children }: DashboardShellProps) {
         <BuyListProvider>
         <TripProvider>
         <ReviewQueueNavigationProvider>
+        <SourcingNavigationProvider>
         <LotPickerProvider>
         <HeaderProvider>
           <UrlStateSync>
@@ -87,6 +89,7 @@ export function DashboardShell({ user, children }: DashboardShellProps) {
           </UrlStateSync>
         </HeaderProvider>
         </LotPickerProvider>
+        </SourcingNavigationProvider>
         </ReviewQueueNavigationProvider>
         </TripProvider>
         </BuyListProvider>

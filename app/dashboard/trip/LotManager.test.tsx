@@ -2,7 +2,9 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SWRConfig } from "swr";
 import { LanguageProvider } from "../LanguageContext";
+import { TripProvider } from "../TripContext";
 import LotManager from "./LotManager";
 import { fetchRoiLines } from "../theoretical-roi";
 
@@ -116,7 +118,13 @@ beforeEach(() => {
   localStorage.clear();
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-function mount() { return render(<LanguageProvider><LotManager tripId={7} leg="import" /></LanguageProvider>); }
+function mount() {
+  return render(
+    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+      <LanguageProvider><TripProvider><LotManager tripId={7} leg="import" /></TripProvider></LanguageProvider>
+    </SWRConfig>,
+  );
+}
 async function selectLot(name: "A" | "B") {
   fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^Lot ${name} USD`) }));
 }
@@ -415,5 +423,71 @@ describe("optional ROI read cancellation", () => {
     await rejected;
     expect(requests).toHaveLength(1);
     expect(requests[0].signal).toBe(controller.signal);
+  });
+});
+
+// Dual-mode sourcing (backend 000723): a lot no longer has to belong to a
+// trip, and a lot or line a shipment carries cannot be deleted.
+describe("How a lot arrives, and lots a shipment holds", () => {
+  const PLACES = [
+    { place_id: 1, kind: "home", partner_id: null, name: "Home", region: "NA", active: true },
+    { place_id: 2, kind: "partner", partner_id: 1, name: "Partner A", region: "JP", active: true },
+  ];
+  function route(handler: (url: URL, init?: RequestInit) => Promise<Response> | undefined) {
+    const base = mocks.fetch.getMockImplementation()!;
+    mocks.fetch.mockImplementation((input: string, init?: RequestInit) => handler(new URL(input), init) ?? base(input, init));
+  }
+  const call = (path: string, method = "POST") => mocks.fetch.mock.calls.find(
+    ([input, init]) => new URL(input).pathname.endsWith(path) && (init?.method ?? "GET") === method,
+  );
+
+  it("creates a partner's lot with no trip and sets its origin through set_lot_origin", async () => {
+    route((url, init) => {
+      if (url.pathname.endsWith("/stock_places")) return Promise.resolve(response(PLACES));
+      if (url.pathname.endsWith("/acquisition_lots") && init?.method === "POST") return Promise.resolve(response({ lot_id: 77 }, 201));
+      if (url.pathname.endsWith("/rpc/set_lot_origin")) return Promise.resolve(response(null));
+      return undefined;
+    });
+    mount();
+    await screen.findByText("Card A");
+    fireEvent.click(screen.getByRole("button", { name: "New Lot" }));
+    // From a trip page the lot starts on that trip.
+    expect((await screen.findByRole("radio", { name: "On a trip" })).getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(screen.getByRole("radio", { name: "Via a partner" }));
+    await waitFor(() => expect((screen.getByRole("combobox", { name: "Partner" }) as HTMLSelectElement).value).toBe("2"));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Lot #77 arrives another way now, so it is listed on the Lots page instead of this trip.");
+    expect(JSON.parse(String(call("/acquisition_lots")![1]!.body))).toMatchObject({ leg: "import", trip_id: null, orig_currency: "JPY" });
+    expect(JSON.parse(String(call("/rpc/set_lot_origin")![1]!.body))).toEqual({ p_lot_id: 77, p_place_id: 2 });
+  });
+
+  it("says which shipment holds a lot it cannot delete", async () => {
+    route((url, init) => (url.pathname.endsWith("/acquisition_lots") && init?.method === "DELETE"
+      ? Promise.resolve(response({
+        code: "23503", details: null, hint: null,
+        message: "lot 1 line 100 is in shipment 5 (sent): remove it from the shipment before deleting it",
+      }, 409))
+      : undefined));
+    mount();
+    await screen.findByText("Card A");
+    fireEvent.click(screen.getByRole("button", { name: "Delete lot" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete lot" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("A card in this lot is in shipment #5 (Sent). Remove the lot from the shipment before deleting it.");
+  });
+
+  it("says a draft line's copies moved when its shipment was received", async () => {
+    lots.find((lot) => lot.lot_id === 1)!.lines_imported = false;
+    route((url, init) => (url.pathname.endsWith("/pokemon_lot_lines") && init?.method === "DELETE"
+      ? Promise.resolve(response({
+        code: "23503", details: null, hint: null,
+        message: "lot 1 line 100 is in shipment 5, which is received: its units moved, so the line cannot be deleted",
+      }, 409))
+      : undefined));
+    mount();
+    const row = (await screen.findByText(/Card A/)).closest("tr")!;
+    fireEvent.click(within(row).getAllByRole("button").at(-1)!);
+    await waitFor(() => expect(screen.getByRole("alert").textContent)
+      .toBe("This card is in shipment #5 (Received). Its copies have moved, so it cannot be deleted."));
   });
 });

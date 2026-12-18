@@ -30,7 +30,8 @@ interface Expense {
   amount_usd: number;
 }
 
-// tripId === null → general/overhead business expenses not tied to any trip.
+// tripId === null → general/overhead business expenses, tied to neither a trip
+// nor a shipment.
 export default function ExpensesTab({ tripId }: { tripId: number | null }) {
   const { t, language } = useTranslation();
   const { saving, save } = useSaving();
@@ -53,9 +54,13 @@ export default function ExpensesTab({ tripId }: { tripId: number | null }) {
 
   const fetchRows = useCallback(async () => {
     const supabase = createClient();
+    // A row with a shipment_id is a shipment cost (backend 000723): entered,
+    // edited and deleted on its shipment, and never a trip's or general
+    // overhead, so it is not listed here.
     const base = supabase
       .from("trip_expenses")
       .select("expense_id, description, category, incurred_at, orig_currency, amount_orig, amount_usd")
+      .is("shipment_id", null)
       .order("incurred_at", { ascending: false });
     const { data } = await (tripId === null ? base.is("trip_id", null) : base.eq("trip_id", tripId));
     setRows((data as Expense[]) ?? []);

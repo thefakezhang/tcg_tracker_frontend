@@ -3,12 +3,15 @@ import ViewLoading from "./ViewLoading";
 import { useEffect, useRef, type ReactNode } from "react";
 import {
   Boxes, CalendarDays, ClipboardCheck, DollarSign, Filter, Landmark, Library, PackageOpen,
-  ArrowLeftRight, HandCoins, JapaneseYen, Languages, Map as MapIcon, Plane, Receipt, ScanLine, ScanSearch, Send, ShieldCheck, ShoppingBasket, Store, Trophy, Users, Activity, type LucideIcon } from "lucide-react";
+  ArrowLeftRight, HandCoins, JapaneseYen, Languages, Map as MapIcon, Package, Plane, Receipt, ScanLine, ScanSearch, Send, ShieldCheck, ShoppingBasket, Store, Trophy, Truck, Users, Activity, type LucideIcon } from "lucide-react";
 import type { TranslationKey } from "@/lib/i18n";
 import { MATCH_REVIEW_SENTINEL, useReviewQueueNavigation } from "./ReviewQueueNavigationContext";
+import { LOTS_SENTINEL, SHIPMENTS_SENTINEL } from "./SourcingNavigationContext";
 
 const TripsOverview = dynamic(() => import("./TripsOverview"), { loading: ViewLoading });
 const InventoryView = dynamic(() => import("./InventoryView"), { loading: ViewLoading });
+const LotsView = dynamic(() => import("./LotsView"), { loading: ViewLoading });
+const ShipmentsView = dynamic(() => import("./shipments/ShipmentsView"), { loading: ViewLoading });
 const ScanReviewView = dynamic(() => import("./ScanReviewView"), { loading: ViewLoading });
 const SalesView = dynamic(() => import("./SalesView"), { loading: ViewLoading });
 const TradesView = dynamic(() => import("./TradesView"), { loading: ViewLoading });
@@ -89,6 +92,10 @@ export const VIEWS: ViewDef[] = [
   { sentinel: -10, slug: "shopping-list", group: "customers.section", icon: Filter, sidebarKey: "shoppingList.title", titleKey: "shoppingList.title", render: () => <ShoppingListView key="shopping-list" /> },
   { sentinel: -14, slug: "planner", group: "customers.section", icon: ShoppingBasket, sidebarKey: "purchasePlanner.title", titleKey: "purchasePlanner.title", render: () => <PurchasePlannerView key="purchase-planner" /> },
   { sentinel: 0, slug: "trips", group: "sidebar.trips", icon: MapIcon, sidebarKey: "trips.overviewTitle", titleKey: "trips.overviewTitle", render: () => <TripsOverview key="trips-overview" /> },
+  // Dual-mode sourcing (backend #3341): every lot, trip or not, and the
+  // shipments that move stock between home and partners.
+  { sentinel: LOTS_SENTINEL, slug: "lots", group: "sidebar.trips", icon: Package, sidebarKey: "lots.nav", titleKey: "lots.title", render: () => <LotsView key="lots" /> },
+  { sentinel: SHIPMENTS_SENTINEL, slug: "shipments", group: "sidebar.trips", icon: Truck, sidebarKey: "shipments.nav", titleKey: "shipments.title", render: () => <ShipmentsView key="shipments" /> },
   { sentinel: -1, slug: "inventory", group: "sidebar.trips", icon: Boxes, sidebarKey: "inventory.title", titleKey: "inventory.title", render: () => <InventoryView key="inventory" /> },
   { sentinel: -19, slug: "scan-review", group: "sidebar.trips", icon: ScanLine, sidebarKey: "scanReview.nav", titleKey: "scanReview.title", render: () => <ScanReviewView key="scan-review" /> },
   { sentinel: -2, slug: "sales", group: "sidebar.trips", icon: DollarSign, sidebarKey: "sales.allTitle", titleKey: "sales.allTitle", render: () => <SalesView key="sales" /> },
