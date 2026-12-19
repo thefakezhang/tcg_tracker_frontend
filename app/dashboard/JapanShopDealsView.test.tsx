@@ -295,6 +295,8 @@ function show() {
 }
 
 const lineOf = (name: string) => screen.getAllByTestId("jp-deals-row").find((r) => r.textContent?.includes(name))!;
+// The row under a line, shown on a phone.
+const lineMore = (name: string) => lineOf(name).nextElementSibling as HTMLElement;
 const holdsReads = () => reads.filter((r) => r.table === "mtg_jp_shop_deal_holds_v").length;
 
 beforeEach(() => {
@@ -327,19 +329,26 @@ describe("JapanShopDealsView on the database before migration 000720", () => {
   it("renders the build as before: five columns, one exit, the old rules note", async () => {
     show();
     const table = await screen.findByTestId("jp-deals-table");
-    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Card", "Shop", "Ask", "Profit", "US value"]);
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Card", "Shop", "Ask (your cost)", "Profit a copy, after costs", "Sold price, before 85%"]);
     expect(screen.getByTestId("jp-deals-summary").textContent).toContain("30 deals, 55 copies, ¥210,000 for $641 profit");
     expect(screen.getByTestId("jp-deals-summary").textContent).toContain("2 dropped by today's re-check");
     const line = lineOf("QUILLBACK HERALD");
-    expect(within(line).getByTestId("jp-deals-us-value").textContent).toBe("$44.00TCGplayer sold, 14-day median12 sold in 60 days");
-    expect(within(line).getByTestId("jp-deals-profit").textContent).toBe("+$22.351 copy");
-    // Where the US value column is hidden, the profit cell's tooltip carries it and the sales.
-    expect(within(line).getByTestId("jp-deals-profit").getAttribute("title")).toBe("TCGplayer sold, 14-day median: $44.00 · 12 sold in 60 days");
+    // Every figure says whether the 85% was taken: the sold price before it,
+    // the net and the profit after it.
+    expect(within(line).getByTestId("jp-deals-us-value").textContent).toBe("$44.00sold, before 85% (TCGplayer sold, 14-day median)nets $31.95 a copy after 85% and fees12 sold in 60 days");
+    // The chain is also in the cell, shown only between the phone row and the
+    // US value column's widths.
+    expect(within(line).getByTestId("jp-deals-profit").textContent).toBe(
+      "+$22.35a copy, after 85%, fees and cost1 copySold $44.00 (before 85%) · net $31.95 after 85% and fees",
+    );
+    expect(within(line).getByTestId("jp-deals-chain-mid").className).toMatch(/\bhidden @xl:block @\[40rem\]:hidden\b/);
+    // Where the US value column is hidden, the profit cell's tooltip carries the chain and the sales.
+    expect(within(line).getByTestId("jp-deals-profit").getAttribute("title")).toBe("Sold $44.00 (before 85%) · net $31.95 after 85% and fees · 12 sold in 60 days");
     for (const id of ["jp-deals-exit", "jp-deals-ck-bid", "jp-deals-supply", "jp-deals-supply-short", "jp-deals-fast-only", "jp-deals-ck-only", "jp-deals-holds", "jp-deals-holds-failed", "jp-deals-no-ck-bids", "jp-deals-summary-cardkingdom", "jp-deals-summary-tcgplayer", "jp-deals-schema-behind"]) {
       expect(screen.queryByTestId(id), id).toBeNull();
     }
     expect(screen.queryByRole("option", { name: "Fastest (days of supply)" })).toBeNull();
-    expect(screen.getByTestId("jp-deals-rules").textContent).toMatch(/^Near Mint only\. Profit per copy is 85% of the US value/);
+    expect(screen.getByTestId("jp-deals-rules").textContent).toMatch(/^Near Mint only\. Profit per copy is 85% of the sold price/);
   });
 });
 
@@ -436,8 +445,8 @@ describe("JapanShopDealsView on a trip6-v3 build", () => {
     show();
     await screen.findByTestId("jp-deals-table");
     expect(screen.getByTestId("jp-deals-summary").textContent).toContain("40 deals, 70 copies, ¥300,000 for $950 profit");
-    expect(screen.getByTestId("jp-deals-summary-tcgplayer").textContent).toBe("TCGplayer 34 lines, +$869");
-    expect(screen.getByTestId("jp-deals-summary-cardkingdom").textContent).toBe("Card Kingdom 6 lines, +$81 (not proven: no Card Kingdom sale yet)");
+    expect(screen.getByTestId("jp-deals-summary-tcgplayer").textContent).toBe("TCGplayer 34 lines, +$869 after 85%, fees and cost");
+    expect(screen.getByTestId("jp-deals-summary-cardkingdom").textContent).toBe("Card Kingdom 6 lines, +$81 after its own allowances and cost, not the 85% (not proven: no Card Kingdom sale yet)");
     expect(screen.getByTestId("jp-deals-held-no-room").textContent).toBe("3 asks skipped: you already hold enough");
     expect(screen.getByTestId("jp-deals-marketplace").textContent).toBe("7 Suruga-ya marketplace offers left out");
     expect(screen.queryByTestId("jp-deals-no-ck-bids")).toBeNull();
@@ -452,7 +461,7 @@ describe("JapanShopDealsView on a trip6-v3 build", () => {
     show();
     await screen.findByTestId("jp-deals-table");
     expect(screen.getByTestId("jp-deals-summary").textContent).toContain("for $100 profit");
-    expect(screen.getByTestId("jp-deals-summary-tcgplayer").textContent).toBe("TCGplayer 34 lines, +$49");
+    expect(screen.getByTestId("jp-deals-summary-tcgplayer").textContent).toBe("TCGplayer 34 lines, +$49 after 85%, fees and cost");
     expect(screen.getByTestId("jp-deals-summary-cardkingdom").textContent).toMatch(/^Card Kingdom 6 lines, \+\$51 /);
   });
 
@@ -462,7 +471,7 @@ describe("JapanShopDealsView on a trip6-v3 build", () => {
     await screen.findByTestId("jp-deals-table");
     expect(screen.getByTestId("jp-deals-no-ck-bids").textContent).toBe("No fresh Card Kingdom bids in this build");
     expect(screen.getByTestId("jp-deals-summary-cardkingdom").textContent).toBe("Card Kingdom: no lines");
-    expect(screen.getByTestId("jp-deals-summary-tcgplayer").textContent).toBe("TCGplayer 40 lines, +$950");
+    expect(screen.getByTestId("jp-deals-summary-tcgplayer").textContent).toBe("TCGplayer 40 lines, +$950 after 85%, fees and cost");
   });
 
   it("puts the bid and quantity in the ask cell, never in a column a phone hides", async () => {
@@ -481,14 +490,16 @@ describe("JapanShopDealsView on a trip6-v3 build", () => {
       expect(cell.textContent).not.toContain("CK $30.00");
     }
     expect(within(line).getByTestId("jp-deals-exit").textContent).toBe("sell on TCGplayer");
-    expect(within(line).getByTestId("jp-deals-ck-note").textContent).toBe("Card Kingdom covers the ask: +$14.35 a copy");
-    expect(within(line).getByTestId("jp-deals-us-value").textContent).toBe("$44.00TCGplayer sold, 14-day medianCard Kingdom bids $30.00 for 4 and nets $23.95 a copy");
+    expect(within(line).getByTestId("jp-deals-ck-note").textContent).toBe("Card Kingdom covers the ask: +$14.35 a copy after its own allowances and cost");
+    expect(within(line).getByTestId("jp-deals-us-value").textContent).toBe("$44.00sold, before 85% (TCGplayer sold, 14-day median)nets $31.95 a copy after 85% and feesCard Kingdom bids $30.00 for 4 and nets $23.95 a copy after its own allowances, not the 85%");
     expect(within(line).getByTestId("jp-deals-supply").textContent).toBe("220 days44 listed, 12 sold in 60 days");
     expect(within(line).getByTestId("jp-deals-supply-short").textContent).toBe("220 d supply");
     // The one-line figure names the sales it is computed from in its tooltip.
     expect(within(line).getByTestId("jp-deals-supply-short").getAttribute("title")).toBe("44 listed, 12 sold in 60 days");
     // A newer build shows the sales with the days of supply, not in the profit tooltip.
-    expect(within(line).getByTestId("jp-deals-profit").getAttribute("title")).toBe("TCGplayer sold, 14-day median: $44.00");
+    expect(within(line).getByTestId("jp-deals-profit").getAttribute("title")).toBe("Sold $44.00 (before 85%) · net $31.95 after 85% and fees");
+    // On a phone the same chain is the row under the line.
+    expect(within(lineMore("QUILLBACK HERALD")).getByTestId("jp-deals-chain-short").textContent).toBe("Sold $44.00 (before 85%) · net $31.95 after 85% and fees");
   });
 
   it("keeps a large bid's label short and its sentence exact", async () => {
@@ -497,7 +508,7 @@ describe("JapanShopDealsView on a trip6-v3 build", () => {
     await screen.findByTestId("jp-deals-table");
     const line = lineOf("QUILLBACK HERALD");
     expect(within(line).getByTestId("jp-deals-ck-bid").textContent).toBe("CK $3,100 x12");
-    expect(within(line).getByTestId("jp-deals-us-value").textContent).toContain("Card Kingdom bids $3,100.00 for 12 and nets $2,510.65 a copy");
+    expect(within(line).getByTestId("jp-deals-us-value").textContent).toContain("Card Kingdom bids $3,100.00 for 12 and nets $2,510.65 a copy after its own allowances, not the 85%");
   });
 
   it("renders a Card Kingdom line with no sold anchor and says why TCGplayer is not an exit", async () => {
@@ -508,9 +519,10 @@ describe("JapanShopDealsView on a trip6-v3 build", () => {
     expect(within(line).getByTestId("jp-deals-badge-ck").getAttribute("title")).toContain("Not proven: no Card Kingdom sale is on the books yet");
     expect(within(line).getByTestId("jp-deals-exit").textContent).toBe("sell to Card Kingdom");
     expect(within(line).getByTestId("jp-deals-ck-note").textContent).toBe("Card Kingdom only: no TCGplayer sale in 30 days");
-    expect(within(line).getByTestId("jp-deals-us-value").textContent).toBe("no TCGplayer sale in 30 daysCard Kingdom bids $16.00 for 1 and nets $12.61 a copy");
+    expect(within(line).getByTestId("jp-deals-us-value").textContent).toBe("no TCGplayer sale in 30 daysCard Kingdom bids $16.00 for 1 and nets $12.61 a copy after its own allowances, not the 85%");
     expect(within(line).getByTestId("jp-deals-supply").textContent).toBe("no sale in 60 days7 listed");
-    expect(within(line).getByTestId("jp-deals-profit").getAttribute("title")).toBe("Card Kingdom bids $16.00 for 1 and nets $12.61 a copy");
+    expect(within(line).getByTestId("jp-deals-profit").getAttribute("title")).toBe("Card Kingdom bids $16.00 for 1 and nets $12.61 a copy after its own allowances, not the 85%");
+    expect(within(line).getByTestId("jp-deals-profit-stage").textContent).toBe("a copy, after Card Kingdom's allowances and cost, not the 85%");
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -524,7 +536,7 @@ describe("JapanShopDealsView on a trip6-v3 build", () => {
     expect(bid.getAttribute("title")).toBe("Card Kingdom lists $95.00 for this card, more than 1.5 times its TCGplayer price. One of the two is probably another printing. Not counted; open the Card Kingdom page to see which product it names.");
     expect(within(line).getByTestId("jp-deals-badge-conflict").textContent).toBe("Card Kingdom bid conflict");
     expect(within(line).getByTestId("jp-deals-ck-note").textContent).toBe("Card Kingdom bid conflict: not counted");
-    expect(within(line).getByTestId("jp-deals-us-value").textContent).toBe("$44.00TCGplayer sold, 14-day median");
+    expect(within(line).getByTestId("jp-deals-us-value").textContent).toBe("$44.00sold, before 85% (TCGplayer sold, 14-day median)nets $31.95 a copy after 85% and fees");
     expect(line.textContent).not.toMatch(/Card Kingdom (covers|beats|pays|nets|bids)/);
   });
 
@@ -657,19 +669,21 @@ describe("JapanShopDealsView in Japanese on a schema it no longer has", () => {
 });
 
 // A trip6-v4 TCGplayer line: the line above, with the price its copies would
-// list at. Every figure is made up.
+// list at, over 85% of the sold value. Every figure is made up.
 function v4Line(over: Partial<JpDealRow>): JpDealRow {
   return v3Line({
     tcgplayer_list_usd: 50.01,
     tcgplayer_list_basis: "cheapest",
     tcgplayer_list_binds: false,
     tcgplayer_sales_estimate_usd: null,
-    tcgplayer_exit_usd: 44,
+    tcgplayer_realized_usd: 37.4,
+    tcgplayer_exit_usd: 37.4,
     ...over,
   });
 }
 
-// The copies would list a cent under a cheaper copy: the list price is the exit.
+// The copies would list a cent under a cheaper copy, under 85% of the sold
+// value: the list price is what a copy realizes.
 const CAPPED = v4Line({
   card_id: 4,
   name: "MIRRORED TOLLKEEPER",
@@ -683,7 +697,8 @@ const CAPPED = v4Line({
   profit_usd: 11.26,
 });
 
-// The copies would list at the floor of the sales estimate, over the cheapest copy.
+// The copies would list at the floor of the sales estimate, over the cheapest
+// copy and under 85% of the sold value.
 const FLOORED = v4Line({
   card_id: 5,
   name: "GLASSWING SCOUT",
@@ -694,6 +709,16 @@ const FLOORED = v4Line({
   tcgplayer_list_binds: true,
   tcgplayer_sales_estimate_usd: 40,
   tcgplayer_exit_usd: 36,
+});
+
+// The copies would list under the sold value but over 85% of it: 85% of the
+// sold value is what a copy realizes, and the list price is shown beside it.
+const BETWEEN = v4Line({
+  card_id: 7,
+  name: "AMBER STEWARD",
+  set_code: "TSD",
+  card_number: "19",
+  tcgplayer_list_usd: 40,
 });
 
 // No TCGplayer listing read recently: Card Kingdom carries the card beside its anchor.
@@ -708,7 +733,8 @@ const NO_LIVE_ASK = v4Line({
   tcgplayer_list_basis: null,
   tcgplayer_list_binds: null,
   tcgplayer_net_usd: 13.24,
-  tcgplayer_exit_usd: 20,
+  tcgplayer_realized_usd: 17,
+  tcgplayer_exit_usd: 17,
   anchor_usd: 20,
   cardkingdom_bid_usd: 30,
   cardkingdom_qty_buying: 1,
@@ -722,13 +748,14 @@ const NO_LIVE_ASK = v4Line({
 describe("JapanShopDealsView on a trip6-v4 build", () => {
   beforeEach(() => {
     db.build = build({ rules_version: "trip6-v4" });
-    db.lines = [v4Line({}), CAPPED, FLOORED, NO_LIVE_ASK];
+    db.lines = [v4Line({}), CAPPED, FLOORED, BETWEEN, NO_LIVE_ASK];
     db.holds = [hold({})];
   });
 
   it("reads the lines with the 000726 columns", async () => {
     show();
     await screen.findByTestId("jp-deals-table");
+    expect(screen.getByTestId("jp-deals-value-head").textContent).toBe("TCGplayer: sold, used, net");
     expect(reads).toEqual([
       { table: "mtg_jp_shop_deal_builds", select: JP_DEAL_BUILD_COLS_V2 },
       { table: "mtg_jp_shop_deal_builds", select: JP_DEAL_BUILD_COLS },
@@ -738,33 +765,52 @@ describe("JapanShopDealsView on a trip6-v4 build", () => {
     expect(screen.queryByTestId("jp-deals-schema-behind")).toBeNull();
   });
 
-  it("shows the list price as the US value where it is under what the card sold for", async () => {
+  it("shows the list price as the US value where it is under 85% of what the card sold for", async () => {
     show();
     await screen.findByTestId("jp-deals-table");
     const capped = lineOf("MIRRORED TOLLKEEPER");
+    // The whole chain, each figure saying what it includes; the list price
+    // is used in full, so the net and the profit say the 85% was not taken.
     expect(within(capped).getByTestId("jp-deals-us-value").textContent).toBe(
-      "$30.00the price they would list at: a cent under the cheapest TCGplayer copyunder what it sold for (TCGplayer sold, 14-day median: $44.00)"
-      + "Card Kingdom bids $30.00 for 4 and nets $23.95 a copy",
+      "$30.00used: the list price, lower than 85% of sold"
+      + "sold $44.00, before 85% (TCGplayer sold, 14-day median)"
+      + "85% of sold $37.40"
+      + "list $30.00: a cent under the cheapest TCGplayer copy"
+      + "nets $20.86 a copy after fees (list price, no 85%)"
+      + "Card Kingdom bids $30.00 for 4 and nets $23.95 a copy after its own allowances, not the 85%",
     );
-    expect(within(capped).getByTestId("jp-deals-profit").getAttribute("title")).toBe(
-      "Would list at $30.00: a cent under the cheapest TCGplayer copy · TCGplayer sold, 14-day median: $44.00",
-    );
+    const chain = "Sold $44.00 (before 85%) · 85% of sold $37.40 · list $30.00 · used $30.00 (list price) · net $20.86 after fees";
+    expect(within(capped).getByTestId("jp-deals-profit").getAttribute("title")).toBe(chain);
+    expect(within(lineMore("MIRRORED TOLLKEEPER")).getByTestId("jp-deals-chain-short").textContent).toBe(chain);
+    expect(within(capped).getByTestId("jp-deals-profit-stage").textContent).toBe("a copy, after fees and cost (list price, no 85%)");
     const floored = lineOf("GLASSWING SCOUT");
-    expect(within(floored).getByTestId("jp-deals-list-price").textContent).toBe("$36.00");
-    expect(within(floored).getByTestId("jp-deals-us-value").textContent).toContain(
-      "the price they would list at: 90% of the $40.00 sales estimate, above the cheapest TCGplayer copy",
+    expect(within(floored).getByTestId("jp-deals-chain-used").textContent).toBe("$36.00");
+    expect(within(floored).getByTestId("jp-deals-list-price").textContent).toBe(
+      "list $36.00: 90% of the $40.00 sales estimate, above the cheapest TCGplayer copy",
     );
   });
 
-  it("shows the list price beside the anchor where it is above it", async () => {
+  it("shows the list price beside the anchor where 85% of the sold value is lower", async () => {
     show();
     await screen.findByTestId("jp-deals-table");
     const line = lineOf("QUILLBACK HERALD");
     expect(within(line).getByTestId("jp-deals-us-value").textContent).toBe(
-      "$44.00TCGplayer sold, 14-day medianwould list at $50.01Card Kingdom bids $30.00 for 4 and nets $23.95 a copy",
+      "$37.40used: 85% of sold, lower than the list price"
+      + "sold $44.00, before 85% (TCGplayer sold, 14-day median)"
+      + "85% of sold $37.40"
+      + "list $50.01: a cent under the cheapest TCGplayer copy"
+      + "nets $31.95 a copy after 85% and fees"
+      + "Card Kingdom bids $30.00 for 4 and nets $23.95 a copy after its own allowances, not the 85%",
     );
-    expect(within(line).getByTestId("jp-deals-list-price").getAttribute("title")).toBe("a cent under the cheapest TCGplayer copy");
-    expect(within(line).getByTestId("jp-deals-profit").getAttribute("title")).toBe("TCGplayer sold, 14-day median: $44.00");
+    expect(within(line).getByTestId("jp-deals-profit").getAttribute("title")).toBe(
+      "Sold $44.00 (before 85%) · 85% of sold $37.40 · list $50.01 · used $37.40 (85% of sold) · net $31.95 after 85% and fees",
+    );
+    expect(within(line).getByTestId("jp-deals-profit-stage").textContent).toBe("a copy, after 85%, fees and cost");
+    // Under the sold value, over 85% of it: never discounted again, so 85% of sold is used.
+    const between = lineOf("AMBER STEWARD");
+    expect(within(between).getByTestId("jp-deals-chain-used").textContent).toBe("$37.40");
+    expect(within(between).getByTestId("jp-deals-us-value").textContent).toContain("used: 85% of sold, lower than the list price");
+    expect(within(between).getByTestId("jp-deals-list-price").textContent).toBe("list $40.00: a cent under the cheapest TCGplayer copy");
   });
 
   it("says why TCGplayer is not an exit when no listing was read", async () => {
@@ -782,7 +828,7 @@ describe("JapanShopDealsView on a trip6-v4 build", () => {
     show();
     await screen.findByTestId("jp-deals-table");
     expect(screen.getByTestId("jp-deals-rules").textContent).toContain(
-      "On TCGplayer the US value is the lower of what the card sold for and the price the copies would list at (a cent under the cheapest TCGplayer copy, never under 90% of the sales estimate)",
+      "On TCGplayer a copy is expected to realize 85% of what the card sold for, or the price the copies would list at when that is lower (a cent under the cheapest TCGplayer copy, never under 90% of the sales estimate), never both;",
     );
   });
 
@@ -803,6 +849,6 @@ describe("JapanShopDealsView on a trip6-v4 build", () => {
     expect(screen.getByTestId("jp-deals-schema-behind")).toBeTruthy();
     expect(screen.queryByTestId("jp-deals-list-price")).toBeNull();
     // The rules note still describes the rules the build was made under.
-    expect(screen.getByTestId("jp-deals-rules").textContent).toContain("On TCGplayer the US value is the lower of what the card sold for");
+    expect(screen.getByTestId("jp-deals-rules").textContent).toContain("On TCGplayer a copy is expected to realize 85% of what the card sold for");
   });
 });

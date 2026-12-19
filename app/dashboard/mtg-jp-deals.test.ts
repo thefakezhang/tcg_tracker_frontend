@@ -19,6 +19,7 @@ import {
   STALE_READ_HOURS,
   STALE_US_LISTING_HOURS,
   TCGPLAYER_FLOOR_USD,
+  TCGPLAYER_REALIZATION,
   cardKingdomWording,
   ckNote,
   copiesByCard,
@@ -36,8 +37,11 @@ import {
   listPriceOf,
   safeListingUrl,
   shopSummaries,
+  chainOf,
   splitExitProfit,
+  stageOf,
   supplyOf,
+  tcgplayerSellsAt,
   utcIso,
   variantWords,
   type JpDealHoldRow,
@@ -165,7 +169,7 @@ describe("the column lists", () => {
     expect(JP_DEAL_COLS.startsWith(`${JP_DEAL_COLS_V3},`)).toBe(true);
     expect(JP_DEAL_COLS.split(",").filter((c) => !JP_DEAL_COLS_V3.split(",").includes(c))).toEqual([
       "tcgplayer_list_usd", "tcgplayer_list_basis", "tcgplayer_list_binds", "tcgplayer_sales_estimate_usd",
-      "tcgplayer_exit_usd",
+      "tcgplayer_exit_usd", "tcgplayer_realized_usd",
     ]);
   });
   it("falls back to the old lists when the version is missing", () => {
@@ -427,14 +431,14 @@ describe("ckNote", () => {
       tcgplayer_gap: "under_floor", anchor_usd: 3.8, tcgplayer_net_usd: 2.21,
       cardkingdom_net_usd: 3.38, cardkingdom_over_tcgplayer_usd: 1.17,
     }));
-    expect(note).toEqual({ kind: "exit_under_floor", tcgplayerNet: 2.21, anchor: 3.8, cardkingdomNet: 3.38 });
+    expect(note).toEqual({ kind: "exit_under_floor", tcgplayerNet: 2.21, anchor: 3.8, cardkingdomNet: 3.38, listUsed: false });
   });
-  it("names the capped exit, not the anchor, beside a capped net under the floor", () => {
+  it("names a binding list price, not the anchor, beside a capped net under the floor", () => {
     const note = ckNote(ckExit({
-      tcgplayer_gap: "under_floor", anchor_usd: 4.4, tcgplayer_exit_usd: 3.8, tcgplayer_net_usd: 2.21,
+      tcgplayer_gap: "under_floor", anchor_usd: 4.6, tcgplayer_list_usd: 3.8, tcgplayer_list_binds: true, tcgplayer_net_usd: 2.21,
       cardkingdom_net_usd: 3.38, cardkingdom_over_tcgplayer_usd: 1.17,
     }));
-    expect(note).toEqual({ kind: "exit_under_floor", tcgplayerNet: 2.21, anchor: 3.8, cardkingdomNet: 3.38 });
+    expect(note).toEqual({ kind: "exit_under_floor", tcgplayerNet: 2.21, anchor: 3.8, cardkingdomNet: 3.38, listUsed: true });
   });
   it("carries the gap when no TCGplayer listing was read, beside an anchor", () => {
     const note = ckNote(ckExit({ tcgplayer_gap: "no_live_ask", anchor_usd: 20, tcgplayer_net_usd: 13.24 }));
@@ -518,5 +522,40 @@ describe("listPriceOf", () => {
   });
   it("quotes the backend's floor", () => {
     expect(LIST_ESTIMATE_FLOOR).toBe(0.9);
+    expect(TCGPLAYER_REALIZATION).toBe(0.85);
+  });
+});
+
+describe("tcgplayerSellsAt", () => {
+  it("is the list price where it binds, else the sold anchor", () => {
+    expect(tcgplayerSellsAt({ anchor_usd: 20, tcgplayer_list_usd: 15.2, tcgplayer_list_binds: true })).toBe(15.2);
+    expect(tcgplayerSellsAt({ anchor_usd: 20, tcgplayer_list_usd: 18.99, tcgplayer_list_binds: false })).toBe(20);
+    expect(tcgplayerSellsAt({ anchor_usd: 20 })).toBe(20);
+    expect(tcgplayerSellsAt({ anchor_usd: null, tcgplayer_list_usd: null, tcgplayer_list_binds: null })).toBeNull();
+  });
+});
+
+describe("stageOf and chainOf", () => {
+  it("says which figures had the 85% taken off", () => {
+    expect(stageOf({})).toBe("after_85");
+    expect(stageOf({ tcgplayer_list_binds: false })).toBe("after_85");
+    expect(stageOf({ tcgplayer_list_binds: true })).toBe("after_list");
+    expect(stageOf({ exit_channel: "cardkingdom", tcgplayer_list_binds: true })).toBe("cardkingdom");
+  });
+  it("takes every figure of the chain from the stored columns", () => {
+    const capped = chainOf(v3({
+      anchor_usd: 20, tcgplayer_realized_usd: 17, tcgplayer_exit_usd: 15.2, tcgplayer_net_usd: 11.93,
+      tcgplayer_list_usd: 15.2, tcgplayer_list_basis: "cheapest", tcgplayer_list_binds: true,
+    }));
+    expect(capped).toMatchObject({ sold: 20, realized: 17, used: 15.2, usedIs: "list", net: 11.93, stage: "after_list" });
+    expect(capped.list).toEqual({ kind: "binds", list: 15.2, basis: "cheapest", estimate: null });
+    const between = chainOf(v3({
+      anchor_usd: 20, tcgplayer_realized_usd: 17, tcgplayer_exit_usd: 17, tcgplayer_net_usd: 13.49,
+      tcgplayer_list_usd: 18.99, tcgplayer_list_basis: "cheapest", tcgplayer_list_binds: false,
+    }));
+    expect(between).toMatchObject({ used: 17, usedIs: "realized", stage: "after_85" });
+  });
+  it("carries only the sold price and the net on a build before trip6-v4", () => {
+    expect(chainOf(row({}))).toMatchObject({ sold: 51, realized: null, used: null, usedIs: null, net: 36.35, list: { kind: "none" } });
   });
 });
