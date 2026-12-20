@@ -166,9 +166,10 @@ export interface Connection {
 
 type CardGame = Exclude<Part, "pokemon_sealed">;
 
-// Two requests must not rebuild one part at once: the second would delete the
-// first's uncommitted rows' predecessors, wait on their row locks, and then
-// write over a part the first had just published. The lock is per part and
+// Two requests must not rebuild one part at once. The second one's DELETE
+// would wait on the first's row locks for the whole rebuild, and once the first
+// committed it would not see, and so not delete, the rows the first had just
+// inserted, then write its own over them. The lock is per part and
 // transaction-scoped, so it is released by COMMIT or ROLLBACK, including the
 // server's own rollback when a connection drops. A request that finds a part
 // already locked skips it ("busy") rather than queueing behind it: the run
