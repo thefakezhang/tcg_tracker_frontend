@@ -315,7 +315,10 @@ export function useSealedData(options: {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/aggregate-prices", { method: "POST" });
+      const res = await fetch("/api/aggregate-prices", {
+        method: "POST",
+        body: JSON.stringify({ games: ["pokemon_sealed"] }),
+      });
       if (!res.ok) {
         const body = await res.json().catch(() => null);
         setError(body?.error ?? `Refresh failed (${res.status})`);
