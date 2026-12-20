@@ -73,7 +73,8 @@ This is written down because it was crossed on 2026-10-22.
 So the deploy did not ship an old version of the change - it shipped a function older than production, and `best_buy_kind` and `best_buy_p25` went NULL across every summary row until it was redeployed from the right tree.
 Nothing warned, and the symptom was two columns going null that the change had never touched.
 
-The script proves the exact file is byte-identical to `origin/main` before pushing anything, which is the property that was false.
+The script proves every file in the function's directory is byte-identical to `origin/main`, and that the directory holds no other file, before pushing anything, which is the property that was false.
+It checks the directory rather than `index.ts` alone because a function can be split across modules (aggregate-prices is), and the CLI uploads whatever the entrypoint imports.
 It also pins the Supabase CLI it deploys with (`SUPABASE_CLI_VERSION`, 2.122.1, the v2.stable tag): on 2026-11-25 the 3.4.0 release refused this repository's `supabase/config.toml` over its `inbucket` key, and `@latest` had made every deploy depend on what npm served that day. Moving to CLI v3 means migrating `config.toml` first.
 It deploys with `--use-api`, which bundles server-side: without it the CLI runs a Docker container to bundle, and a container start on the workstation can disturb a running browser scraper (backend AGENTS.md, "Keep browser network topology stable").
 It refuses a divergent tree and prints the diff.
@@ -130,7 +131,7 @@ app/
     WantList.tsx          # client: search, localStorage check-off, image lightbox
     wantlist.module.css   # self-scoped palette (root layout forces `dark`)
   api/
-    aggregate-prices/route.ts # Authenticated proxy that invokes the aggregate-prices edge function
+    aggregate-prices/route.ts # Authenticated refresh: asks aggregate-prices for the game on screen and answers its final line (docs/aggregate_prices.md)
     build-revision/route.ts   # Reports the deployed git commit SHA (used by E2E revision checks)
     proxy-image/route.ts      # Same-origin proxy for external card images (PDF export needs canvas-safe images)
     twitter-arrivals/route.ts # Administrator-only arrival posts (RPC twitter_arrival_posts): buyer_handle filter + composite cursor + since window start (p_since)
@@ -366,7 +367,10 @@ supabase/
   config.toml             # Local Supabase dev config
   functions/
     update-exchange-rates/ # Deno edge function for rate updates
-    aggregate-prices/      # Deno edge function: pre-computes price summaries into DB tables
+    aggregate-prices/      # Deno edge function: rebuilds the price summaries, one part per transaction (docs/aggregate_prices.md)
+      index.ts             # Deno glue: HTTP, the database pool, EdgeRuntime.waitUntil
+      aggregate.ts         # Lane SQL, each part's plan and transaction, the streamed response
+      protocol.ts          # Part names, request body parsing, reading the response (shared with app/api/aggregate-prices)
 ```
 
 The native iPhone target is documented in `docs/ios_field_lookup.md`.
@@ -420,6 +424,10 @@ The set box resolves typed text through `pokemon_set_search_v` (our set names pl
 - External-identifier lookup failures use a typed safe error, keep the last successful page visible, and expose an accessible Retry action without rendering database details.
 - AbortController cancels stale requests. No client-side caching needed (queries are fast paginated reads).
 - The `aggregate-prices` edge function pre-computes summaries from raw listings into `pokemon_price_summaries` / `mtg_price_summaries`. Invoke it to refresh data.
+  It rebuilds three parts (`pokemon`, `mtg`, `pokemon_sealed`), named in the body as `{"games": [...]}` (`{}` means all three), and **each part is one transaction**: `DELETE` and refill commit together, so a run that is cut off or fails leaves that part's previous rows, and readers keep reading them until `COMMIT` (`TRUNCATE` would lock every read out for the whole rebuild).
+  The response streams one JSON line per step and part, ending in a `done` line with each part's rows and seconds, and the work runs under `EdgeRuntime.waitUntil` so it outlives its caller up to the wall-clock limit.
+  pg_cron asks for one part per request (the schedule is a backend seed), and the Card Browser's refresh asks for the game on screen.
+  Design, limits and tests: `docs/aggregate_prices.md`.
   **Since backend 000678 the card lane choice is the database function `compute_price_lanes`**, which the aggregator calls with every source and the Card Browser calls with a source selection; the rules described below live there now, with their measured reasons, and a rule change is made once in that function. The sealed pass still builds its own SQL in the edge function from the shared helpers, so until it moves too a rule change must also be made there.
   Each row carries exactly one lane: entry = what a copy costs in one region (`best_sell_*`, kind `ask` only), exit = the best realizable price in the other region (`best_buy_*`, ranked sold > bid > valuation by the listing's `price_kind`); both directions are scored per card and the better ROI is kept, so `best_sell_region -> best_buy_region` is the lane (JP->NA import, NA->JP export) and `best_buy_kind` / `best_sell_kind` say what each side is.
   **A sold exit must EARN its place above a bid.** The exit rank is `sold with a comp spread > bid > sold without one > valuation > unclassified`. A bid needs no evidence - the quote is the buyer and its issuer will honour it - while a sold is an observation, and one of unknown age and volume is not an exit. The spread is the gate and needs no join: a sold row carries `price_p25`/`price_p75` only when it came from a measured window, which today means Mana Pool's quantity-weighted 30-day median over at least two sales (all 119,339 of its sold rows have it; all 278,444 TCGplayer sold rows have none, because that figure is a market statistic with no volume attached). Nothing is excluded - a spreadless sold still wins when there is no bid, which is rule 3 of `docs/price_anchor_policy.md`. Sealed passes NULL, because `pokemon_sealed_market_listings` has no spread columns, so a sealed sold can never outrank a bid. A sold shows that evidence **two independent ways**: its own `price_p25`/`price_p75` (Mana Pool's windowed median, and 130point's for Pokemon), or a row in `mtg_card_liquidity` saying a copy sold within 30 days AND the printing clears its supply (`sell_through_60d >= 0.10 OR sales_60d >= 14`, calibrated in `docs/price_anchor_policy.md` against cards the format actually plays). The second path is what keeps TCGplayer in the game: it publishes no quartiles, so a spread-only test would demote all 278,444 of its sold rows forever - not for lacking volume, but for not publishing percentiles. Restoring them moves 15% of exit groups back from a bid to a sold and raises those exits 1.84x at the median. A LEFT JOIN that misses yields NULL and no WHEN matches, so missing evidence gates a sold exit OFF, never on. Passed `null` for Pokemon (130point already carries spreads) and for the PSA lane (the table is built from raw TCGplayer SKU sales, and a slab's liquidity is not the raw card's).

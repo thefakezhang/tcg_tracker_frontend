@@ -27,7 +27,8 @@ allow_dirty=${2:-}
 
 repo_root=$(git rev-parse --show-toplevel)
 cd "$repo_root"
-path="supabase/functions/$fn/index.ts"
+dir="supabase/functions/$fn"
+path="$dir/index.ts"
 [ -f "$path" ] || { echo "ERROR: no such function: $path" >&2; exit 2; }
 
 project_ref=${SUPABASE_PROJECT_REF:-}
@@ -40,32 +41,51 @@ fi
 git fetch origin --quiet
 
 # THE CHECK. Not "is the branch main" - a worktree can sit on a detached merge
-# commit and be perfectly correct - but "is this exact file what main holds".
+# commit and be perfectly correct - but "are these exact files what main holds".
 # That is the property that actually matters, and it is what was false.
 if ! git cat-file -e "origin/main:$path" 2>/dev/null; then
   echo "ERROR: origin/main has no $path; refusing to deploy a function main does not know about." >&2
   exit 1
 fi
 
-if ! diff -q <(git show "origin/main:$path") "$path" >/dev/null; then
+# Every file in the function's directory, not only index.ts: the CLI uploads
+# what the entrypoint imports, and a function split across modules (as
+# aggregate-prices is) would otherwise ship whatever those modules hold here.
+# The file sets must match too, so an untracked file cannot ride along.
+here_files=$(find "$dir" -type f | sort)
+main_files=$(git ls-tree -r --name-only origin/main -- "$dir" | sort)
+if [ "$here_files" != "$main_files" ]; then
   {
-    echo "ERROR: $path differs from origin/main. NOT deploying."
-    echo
-    echo "This is the check that was missing on 2026-10-22, when a deploy from a"
-    echo "checkout on someone else's branch shipped a function older than production"
-    echo "and nulled best_buy_kind across every summary row."
-    echo
-    echo "  branch here: $(git rev-parse --abbrev-ref HEAD)"
-    echo "  diff:"
-    diff <(git show "origin/main:$path") "$path" | head -20 | sed 's/^/    /'
+    echo "ERROR: the files in $dir differ from origin/main's. NOT deploying."
+    echo "  only on origin/main (<) or only here (>):"
+    diff <(echo "$main_files") <(echo "$here_files") | grep '^[<>]' | sed 's/^/    /'
     echo
     echo "Merge the change first, then deploy from a tree at origin/main."
   } >&2
   exit 1
 fi
 
-if [ -n "$(git status --porcelain -- "$path")" ] && [ "$allow_dirty" != "--allow-dirty" ]; then
-  echo "ERROR: $path has uncommitted changes. Commit and merge them, or pass --allow-dirty deliberately." >&2
+for file in $main_files; do
+  if ! diff -q <(git show "origin/main:$file") "$file" >/dev/null; then
+    {
+      echo "ERROR: $file differs from origin/main. NOT deploying."
+      echo
+      echo "This is the check that was missing on 2026-10-22, when a deploy from a"
+      echo "checkout on someone else's branch shipped a function older than production"
+      echo "and nulled best_buy_kind across every summary row."
+      echo
+      echo "  branch here: $(git rev-parse --abbrev-ref HEAD)"
+      echo "  diff:"
+      diff <(git show "origin/main:$file") "$file" | head -20 | sed 's/^/    /'
+      echo
+      echo "Merge the change first, then deploy from a tree at origin/main."
+    } >&2
+    exit 1
+  fi
+done
+
+if [ -n "$(git status --porcelain -- "$dir")" ] && [ "$allow_dirty" != "--allow-dirty" ]; then
+  echo "ERROR: $dir has uncommitted changes. Commit and merge them, or pass --allow-dirty deliberately." >&2
   exit 1
 fi
 
@@ -76,7 +96,7 @@ if [ -z "${SUPABASE_ACCESS_TOKEN:-}" ] && [ -r "$token_file" ]; then
 fi
 [ -n "${SUPABASE_ACCESS_TOKEN:-}" ] || { echo "ERROR: no SUPABASE_ACCESS_TOKEN and no $token_file" >&2; exit 2; }
 
-echo "OK: $path is identical to origin/main ($(git rev-parse --short origin/main))."
+echo "OK: every file in $dir is identical to origin/main ($(git rev-parse --short origin/main))."
 echo "Deploying $fn to $project_ref ..."
 # A pinned CLI, never @latest. The script proves the FUNCTION is what main says
 # it is; an unpinned CLI made the deploy itself vary with whatever npm served

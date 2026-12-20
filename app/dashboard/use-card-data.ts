@@ -1305,7 +1305,12 @@ export function useCardData(options: {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/aggregate-prices", { method: "POST" });
+      // Only the game on screen: each game is rebuilt on its own, and the
+      // others would only add minutes to the wait.
+      const res = await fetch("/api/aggregate-prices", {
+        method: "POST",
+        body: JSON.stringify({ games: [activeGame] }),
+      });
       if (!res.ok) {
         const body = await res.json().catch(() => null);
         setError(new Error(body?.error ?? `Refresh failed (${res.status})`));
