@@ -3,6 +3,7 @@
 The **Japan shop deals** view (`JapanShopDealsView.tsx`, slug `jp-shop-deals`, under Catalog) shows the MTG cards worth buying at the Japanese shops we read: Near Mint asks that clear a US exit, rebuilt twice a day.
 It is the year-round form of a buy list once built by hand, backend #3200.
 Rules `trip6-v3` (backend #3272, migration 000720) add the copies already held, days of supply, Card Kingdom as a second exit, and the asks a check held back.
+Rules `trip6-v4` (backend #3394, migration 000726) cap what a copy realizes on TCGplayer at the price it would be listed at, and the page shows that price beside the exit.
 The other direction, cards bought in the US for a Japanese shop's bid, is the US to Japan buys view (`docs/us_japan_buys.md`).
 
 ## Architecture
@@ -13,25 +14,26 @@ The other direction, cards bought in the US for a Japanese shop's bid, is the US
 - `mtg-jp-deals.ts` holds the pure parts: row types and column lists, the filter and sorts, the per-shop summary, the new and stale tests, and `ckNote`, which decides what a line says about Card Kingdom.
   Every number shown is the backend's; the browser only filters, sorts and labels.
 
-### One page for the database before and after migration 000720
+### One page for the database before and after migrations 000720 and 000726
 
-This page ships before the backend does, so it must read today's database and the migrated one.
+The page and the backend ship in either order, so the page must read the database before and after each migration.
 
-- The build's `rules_version` picks the column lists (`hasV3Columns`).
-  A `trip6-v1` or `trip6-v2` build is read with `JP_DEAL_COLS_V2` and `JP_DEAL_BUILD_COLS_V2`, the lists as they were before the migration, and the holds view is not read at all.
-  Any other version is read with `JP_DEAL_COLS` and `JP_DEAL_BUILD_COLS`, so the backend must not write a new rules version before the migration is applied.
-- A `trip6-v3` build can only exist after the migration, because its INSERT names the new columns.
+- The build's `rules_version` picks the column lists (`hasV3Columns`, `hasV4Columns`).
+  A `trip6-v1` or `trip6-v2` build is read with `JP_DEAL_COLS_V2` and `JP_DEAL_BUILD_COLS_V2`, the lists as they were before 000720, and the holds view is not read at all.
+  A `trip6-v3` build is read with `JP_DEAL_COLS_V3` and `JP_DEAL_BUILD_COLS`.
+  Any later version is read with `JP_DEAL_COLS`, which adds the 000726 columns, so the backend must not write a new rules version before its migration is applied.
+- A build of a rules version can only exist after its migration, because its INSERT names the new columns.
   So on the forward rollout the page never names a column or a view the database lacks.
 - The newest build row is first read with the old list, because its rules version is not known until then; a `trip6-v3` build's row is read once more by id for the Card Kingdom part of its totals.
   That second read only adds the exit split to the summary, so any other failure of it keeps the first row and the list; the summary then shows the total alone.
-- A `trip6-v3` build can outlive its columns if the migration is rolled back, because the down migration keeps every build whose lines all have a sold anchor.
-  When the database refuses the newer columns (`isMissingSchema`: 42703, 42P01, PGRST204, PGRST205), the page reads the build again with the `_V2` lists, renders it as an older build and says so in an amber note above the list, instead of blanking with a schema error.
+- A build can outlive its columns if a migration is rolled back under it.
+  When the database refuses the newer columns (`isMissingSchema`: 42703, 42P01, PGRST204, PGRST205), the page reads the lines again with the next older list (`JP_DEAL_COLS`, then `JP_DEAL_COLS_V3`, then `JP_DEAL_COLS_V2`), renders the build as that older build and says so in an amber note above the list, instead of blanking with a schema error.
   Any other failure of the lines read is a real error and shows the page's error with Retry.
 - An older build renders as it did: five columns, one exit, the old rules note, no days-of-supply sort and no new toggles.
 - The holds are a side list.
   A failed holds read is tried once more (`HOLDS_READ_ATTEMPTS`), except when the view is missing, which fails the same way every time.
   If it still fails, a note under the table says so with a Retry that reads the build again; the deals are never blanked.
-- Never add a column to the `_V2` lists; `mtg-jp-deals.test.ts` pins them whole.
+- Never add a column to the `_V2` or `_V3` lists; `mtg-jp-deals.test.ts` pins them.
 
 ### Times
 
@@ -55,10 +57,37 @@ Read those columns through `utcIso`, never directly.
   - profit per copy, the copies worth buying, the exit in words ("sell on TCGplayer" or "sell to Card Kingdom") and one sentence about Card Kingdom.
 - Per line, when the view is wide: the US value and where it came from, or the reason TCGplayer is not an exit, with Card Kingdom's bid and net; and the days of supply.
   Where the US value column is hidden, the profit cell's tooltip carries the US value and its source, and on an older build the 60-day sales.
+- From `trip6-v4` a copy is expected to realize the share of the sold price the rules take (`TCGPLAYER_REALIZATION`), or the price the copies would be listed at when that is lower, never both discounts; see "What every figure includes" below.
 - Filters: shop, a card, set or number search, New only, "90 days or less" and "Card Kingdom exit".
 - Sorts: profit per copy, total profit, newest, cheapest and fastest (days of supply, a line with no figure last).
 - A line whose ask was re-checked on the shop's product page (Suruga-ya, daily; backend #3201) says "re-checked" with that time instead of "read", and the summary counts the lines a re-check dropped because the shop no longer had its own copy (`counts.rechecked_out`).
 - "Check before buying", collapsed under the table: the asks of `mtg_jp_shop_deal_holds_v`.
+
+### What every figure includes
+
+Whether the 85% realization had already come off a figure was not clear from the page, so every money figure says what it includes, and each TCGplayer line shows its chain.
+The page works out no rule: every figure is a stored column (`chainOf`, `stageOf`), and the page only picks which label goes with it.
+
+The chain of a `trip6-v4` line, in the US value column (headed "TCGplayer: sold, used, net"):
+
+| figure | column | label |
+|---|---|---|
+| the price used, first and largest | `tcgplayer_exit_usd` | "used: the list price, lower than 85% of sold", or "used: 85% of sold, lower than the list price" |
+| the sold price | `anchor_usd` | "sold {price}, before 85%", with where it came from |
+| 85% of it | `tcgplayer_realized_usd` | "85% of sold {price}" |
+| the list price | `tcgplayer_list_usd`, `tcgplayer_list_basis` | "list {price}: a cent under the cheapest TCGplayer copy", or the share of the sales estimate, with the estimate |
+| the net per copy | `tcgplayer_net_usd` | "after 85% and fees", or "after fees (list price, no 85%)" when the list price was used |
+
+- The profit per copy carries its label under it: "after 85%, fees and cost", "after fees and cost (list price, no 85%)" when the list price was used, or "after Card Kingdom's allowances and cost, not the 85%" on a Card Kingdom line.
+  The profit for the line, the profit a copy times the copies, is shown when a line has more than one copy.
+- The column headers say the stage: "Ask (your cost)", "Profit a copy, after costs", and "Sold price, before 85%" on a build before `trip6-v4`.
+- Where the US value column is hidden, the chain is one line: the profit cell's tooltip; the row under a line on a phone; and, between the phone layout and the width that shows the US value column, a line in the profit cell.
+- A line of a build before `trip6-v4` shows the sold price, labelled before 85%, and the net, labelled after 85% and fees: those builds store no 85% figure, and the page does not compute one.
+- The build's totals say they are after all costs; the TCGplayer part says "after 85%, fees and cost", or "after 85% or the list price, fees and cost" from `trip6-v4`; the Card Kingdom part says it is after its own allowances and cost, not the 85%.
+  The page shows no per-shop totals: a shop's chip counts its lines.
+- Card Kingdom's figures name its own allowances and say they are not the 85%: its net in the US value column, its profit, and the "covers the ask" sentence.
+- A hold's would-be profit says which costs it is after, by its exit.
+- The reason TCGplayer is not an exit under the $5 floor names the sold price as before the 85%, or the list price as used in full, beside the net.
 
 ### Days of supply
 
@@ -79,7 +108,7 @@ The sentence on a line comes from `ckNote`, and the figure in it is always the b
 |---|---|---|
 | `exit_beats` | a Card Kingdom line on a card TCGplayer could also sell | "Card Kingdom beats TCGplayer by {x} a copy" |
 | `exit_under_floor` | a Card Kingdom line on a card that sells on TCGplayer under the $5 floor | "TCGplayer nets {net} at about {anchor}: under the $5 floor. Card Kingdom nets {ck}" |
-| `exit_only` | a Card Kingdom line on a card with no TCGplayer exit | "Card Kingdom only: {reason}" |
+| `exit_only` | a Card Kingdom line on a card with no TCGplayer exit, including one with no recent TCGplayer listing | "Card Kingdom only: {reason}" |
 | `beats_fewer_copies` | a TCGplayer line although Card Kingdom nets more a copy | "Card Kingdom pays {x} more a copy but is buying {qty}; TCGplayer takes {copies}" |
 | `covers_ask` | a TCGplayer line; Card Kingdom also clears the ask | "Card Kingdom covers the ask: +{x} a copy" |
 | `under_ask` | a TCGplayer line; Card Kingdom's net is under the ask | "{x} under the ask at Card Kingdom" |
@@ -89,14 +118,15 @@ The sentence on a line comes from `ckNote`, and the figure in it is always the b
 
 - "Beats" is the difference of the two per-copy nets (`cardkingdom_over_tcgplayer_usd`), whichever exit the card's plan chose.
 - A conflicting or unchecked bid is never read as money: the view returns no Card Kingdom profit for it, and `ckNote` checks the bid's check before anything else.
-- The reason TCGplayer is not an exit is the stored `tcgplayer_gap`, in words: under the $5 marketplace floor (with what it sells for and nets), no sale since a date, too few sales to price, no sale in 30 days, or no price.
+- The reason TCGplayer is not an exit is the stored `tcgplayer_gap`, in words: under the $5 marketplace floor (with what it sells for and nets), no sale since a date, too few sales to price, no sale in 30 days, no price, or no TCGplayer listing read recently, so no price to list the copies at.
+  The price quoted beside the net under the floor is the list price where it binds, else the sold value (`tcgplayerSellsAt`).
 - `beats_fewer_copies` has two more wordings, so that the sentence is true on every line.
   A line whose title was never checked says so, because the Card Kingdom plan could not take that ask.
   A line where Card Kingdom is buying as many copies as the list holds says that TCGplayer earns more over the card's copies.
   The copies compared with Card Kingdom's quantity are the card's across its shops (`copiesByCard`), because the copy cap and the quantity are per card.
 - "US-wide gap" marks a checked bid above TCGplayer's cheapest delivered listing: the card can be bought in the US for less than Card Kingdom pays, so the spread is Card Kingdom paying up, not Japan being cheap.
 
-The figures the wording quotes (the Card Kingdom allowances and postage, the 1.5 times guard, the $5 floor, the 36 hour bid age) are named constants in `mtg-jp-deals.ts` that mirror the backend's `internal/mtgjpdeals/rules.go`.
+The figures the wording quotes (the Card Kingdom allowances and postage, the 1.5 times guard, the $5 floor, the 36 hour bid age, the share of the sold value a copy realizes, the list price's floor share of the sales estimate) are named constants in `mtg-jp-deals.ts` that mirror the backend's `internal/mtgjpdeals/rules.go` and `listprice.go`.
 They are wording only: nothing on a line is computed from them.
 A change to those backend constants must change them here in the same release.
 
@@ -138,12 +168,13 @@ Every control is 44 pixels tall on a phone.
 
 ## Checks
 
-- `mtg-jp-deals.test.ts`: the column lists for each rules version, every threshold, the sorts and filters, `ckNote` for each kind, the missing-schema codes and the exit split.
-- `JapanShopDealsView.test.tsx`: the reads made on a `trip6-v2` and a `trip6-v3` build, a `trip6-v3` build on a database without its columns, a failed second build read, a line with no sold anchor, the bid in the ask cell, the conflict wording, the exit split, the holds, a holds read that fails once, and one that fails until Retry.
+- `mtg-jp-deals.test.ts`: the column lists for each rules version, every threshold, the sorts and filters, `ckNote` for each kind, `listPriceOf`, `tcgplayerSellsAt`, `stageOf`, `chainOf`, the missing-schema codes and the exit split.
+- `JapanShopDealsView.test.tsx`: the reads made on a `trip6-v2`, a `trip6-v3` and a `trip6-v4` build, a `trip6-v3` build on a database without its columns, a `trip6-v4` build on a database without the 000726 columns, a failed second build read, a line with no sold anchor, the labelled chain of a line where the list price is used, where it is over the sold value and where it is between that share of the sold value and the sold value, the labels of every figure on older builds, a card with no recent TCGplayer listing, the bid in the ask cell, the conflict wording, the exit split, the holds, a holds read that fails once, and one that fails until Retry.
 - `npm run test:e2e:jp-shop-deals` renders the real view at `app/e2e/jp-shop-deals`, beside the real sidebar and inside the dashboard's main pane, in a browser at 320, 360, 390, 768, 1024, 1280 and 1440 pixels, in English and Japanese.
   It plays the database before the migration (every newer column refused with 42703, no holds view), a `trip6-v3` build, a `trip6-v3` build whose holds read fails once or until Retry, and a `trip6-v3` build on a database without its columns.
   It checks the view's width against the dashboard's geometry, no horizontal page scroll, a table that fits its box, the columns shown at each width and 44 pixel controls on a phone.
   It needs no database and no Docker: the reads are answered from `fixture-data.json`, whose cards, prices and counts are made up, with the widest content a phone row can hold.
+  Its builds are `trip6-v2` and `trip6-v3`; a `trip6-v4` build, whose US value cell can hold two more short lines, is not in it yet.
 
 ## Goals
 

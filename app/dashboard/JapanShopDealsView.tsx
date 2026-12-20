@@ -25,8 +25,11 @@ import {
   JP_DEAL_BUILD_COLS_V2,
   JP_DEAL_COLS,
   JP_DEAL_COLS_V2,
+  JP_DEAL_COLS_V3,
   JP_DEAL_HOLD_COLS,
+  LIST_ESTIMATE_FLOOR,
   STALE_US_LISTING_HOURS,
+  TCGPLAYER_REALIZATION,
   TCGPLAYER_FLOOR_USD,
   cardKingdomWording,
   ckNote,
@@ -35,23 +38,30 @@ import {
   filterDeals,
   filterHolds,
   hasV3Columns,
+  hasV4Columns,
   isFastSupply,
   isMissingSchema,
   isNewDeal,
   isStaleBuild,
   isStaleRead,
   isStaleUsListing,
+  chainOf,
+  listPriceOf,
   safeListingUrl,
   shopSummaries,
   splitExitProfit,
+  stageOf,
   supplyOf,
+  tcgplayerSellsAt,
   utcIso,
   variantWords,
   type JpDealAnchorSource,
   type JpDealBuildRow,
+  type JpDealChain,
   type JpDealCkNote,
   type JpDealHoldReason,
   type JpDealHoldRow,
+  type JpDealListPrice,
   type JpDealRow,
   type JpDealSort,
   type JpDealTcgplayerGap,
@@ -63,19 +73,21 @@ type Translate = ReturnType<typeof useTranslation>["t"];
 const AMBER = "text-amber-600 dark:text-amber-400";
 const LINE_KEY = ["card_id", "location_id", "condition_id"];
 
-// The Japan shop deals list (backend #3200; rules trip6-v3, backend #3272):
+// The Japan shop deals list (backend #3200; rules trip6-v3, backend #3272;
+// trip6-v4, what a copy realizes on TCGplayer capped at the price it would be
+// listed at, backend #3394):
 // Near Mint asks at the twelve Japanese MTG shops we read that clear a US
 // exit, rebuilt twice a day by the build-mtg-jp-deals job (backend
 // docs/mtg_jp_shop_deals.md). Every number is the backend's.
 //
 // The newest build row is read first and then that build's lines by id, so a
 // build landing mid-read cannot mix two lists. The build's rules version
-// picks the column lists: the page names a 000720 column, and reads the holds
-// view, only for a build that could not exist without that migration, so it
-// works against the database before and after it. If the database refuses
-// those columns all the same (the migration rolled back under a kept
-// trip6-v3 build), the build is read again with the older lists and shown as
-// an older build, with a note.
+// picks the column lists: the page names a 000720 or 000726 column, and reads
+// the holds view, only for a build that could not exist without that
+// migration, so it works against the database before and after it. If the
+// database refuses those columns all the same (a migration rolled back under
+// a kept build), the build is read again with the older lists and shown as an
+// older build, with a note.
 export default function JapanShopDealsView() {
   const { t, language } = useTranslation();
   const [shop, setShop] = useState<string | null>(null);
@@ -123,19 +135,23 @@ export default function JapanShopDealsView() {
     }
     const readLines = (cols: string) =>
       selectAll<JpDealRow>(() => supabase.from("mtg_jp_shop_deals_v").select(cols).eq("build_id", buildId), LINE_KEY);
-    let rows: JpDealRow[];
-    if (v3) {
+    // The newest list the build's rules version allows first; a list the
+    // database refuses steps down to the next older one.
+    const lists = v3 ? (hasV4Columns(build.rules_version) ? [JP_DEAL_COLS, JP_DEAL_COLS_V3] : [JP_DEAL_COLS_V3]) : [];
+    lists.push(JP_DEAL_COLS_V2);
+    let rows: JpDealRow[] = [];
+    let cols = lists[0];
+    for (const [i, list] of lists.entries()) {
+      cols = list;
       try {
-        rows = await readLines(JP_DEAL_COLS);
+        rows = await readLines(list);
+        break;
       } catch (e) {
-        if (!isMissingSchema(e)) throw e;
-        v3 = false;
+        if (!isMissingSchema(e) || i === lists.length - 1) throw e;
         schemaBehind = true;
-        rows = await readLines(JP_DEAL_COLS_V2);
       }
-    } else {
-      rows = await readLines(JP_DEAL_COLS_V2);
     }
+    if (cols === JP_DEAL_COLS_V2) v3 = false;
     // The held-back asks are a side list: a failed read is tried again, then
     // said in a note with a Retry, and never blanks the deals. This function
     // resolves either way, so the query hook's own retry never sees it.
@@ -166,6 +182,9 @@ export default function JapanShopDealsView() {
   // What was read, not what the rules version promises: a trip6-v3 build read
   // with the older lists renders as an older build.
   const v3 = data?.v3 ?? false;
+  // The build's rules have the list-price cap, so its totals are after the
+  // 85% or the list price.
+  const listCap = hasV4Columns(build?.rules_version);
   const schemaBehind = data?.schemaBehind ?? false;
   const rows = useMemo(() => data?.rows ?? [], [data]);
   const holds = useMemo(() => data?.holds ?? [], [data]);
@@ -193,7 +212,7 @@ export default function JapanShopDealsView() {
 
       {!error && build && (
         <>
-          <BuildSummary build={build} v3={v3} />
+          <BuildSummary build={build} v3={v3} listCap={listCap} />
           {schemaBehind && (
             <p className={cn("text-xs", AMBER)} role="status" data-testid="jp-deals-schema-behind">{t("jpDeals.schemaBehind")}</p>
           )}
@@ -259,7 +278,9 @@ export default function JapanShopDealsView() {
                   <TableHead className="hidden @xl:table-cell">{t("jpDeals.colShop")}</TableHead>
                   <TableHead className={cn(CELL, "text-right")}>{t("jpDeals.colAsk")}</TableHead>
                   <TableHead className={cn(CELL, "text-right")}>{t("jpDeals.colProfit")}</TableHead>
-                  <TableHead className="hidden text-right @[40rem]:table-cell">{t("jpDeals.colAnchor")}</TableHead>
+                  <TableHead className="hidden text-right whitespace-normal @[40rem]:table-cell" data-testid="jp-deals-value-head">
+                    {t(data?.rows.some((r) => r.tcgplayer_exit_usd != null) ? "jpDeals.colChain" : "jpDeals.colAnchor")}
+                  </TableHead>
                   {v3 && (
                     <TableHead
                       className="hidden text-right whitespace-normal @4xl:table-cell"
@@ -296,15 +317,17 @@ export default function JapanShopDealsView() {
               </Button>
             </div>
           )}
-          {holds.length > 0 && <HoldsSection holds={shownHolds} />}
+          {holds.length > 0 && <HoldsSection holds={shownHolds} listCap={listCap} />}
 
           <p className="text-xs text-muted-foreground" data-testid="jp-deals-rules">
             {hasV3Columns(build.rules_version)
-              ? t("jpDeals.rulesNoteV3", {
+              ? t(hasV4Columns(build.rules_version) ? "jpDeals.rulesNoteV4" : "jpDeals.rulesNoteV3", {
                   keep: cardKingdomWording().keepPct,
                   bidLoss: cardKingdomWording().bidLossPct,
                   grading: cardKingdomWording().gradingPct,
                   postage: formatUsd(CK_POSTAGE_PER_COPY_USD),
+                  floor: Math.round(LIST_ESTIMATE_FLOOR * 100),
+                  realization: Math.round(TCGPLAYER_REALIZATION * 100),
                 })
               : t("jpDeals.rulesNote")}
           </p>
@@ -316,7 +339,7 @@ export default function JapanShopDealsView() {
 
 // The build's totals, the two exits apart, and what the build left out. The
 // Card Kingdom part is marked not proven: it rests on allowances, not a sale.
-function BuildSummary({ build, v3 }: { build: JpDealBuildRow; v3: boolean }) {
+function BuildSummary({ build, v3, listCap }: { build: JpDealBuildRow; v3: boolean; listCap: boolean }) {
   const { t, language } = useTranslation();
   const counts = build.counts ?? {};
   const num = (n: number) => n.toLocaleString(language);
@@ -343,6 +366,7 @@ function BuildSummary({ build, v3 }: { build: JpDealBuildRow; v3: boolean }) {
             {t(tcgLines === 1 ? "jpDeals.summaryTcgplayerOne" : "jpDeals.summaryTcgplayer", {
               lines: num(tcgLines),
               profit: formatUsdWhole(split.tcgplayer),
+              after: t(listCap ? "jpDeals.after85OrList" : "jpDeals.after85"),
             })}
           </span>
           <span className="text-xs text-muted-foreground" data-testid="jp-deals-summary-cardkingdom">
@@ -462,7 +486,7 @@ const ANCHOR_LABEL: Record<JpDealAnchorSource, TranslationKey> = {
   manapool_sold: "jpDeals.anchorManapool",
 };
 
-const GAP_LABEL: Record<Exclude<JpDealTcgplayerGap, "under_floor" | "stale_sale">, TranslationKey> = {
+const GAP_LABEL: Record<Exclude<JpDealTcgplayerGap, "under_floor" | "stale_sale" | "no_live_ask">, TranslationKey> = {
   thin_sales: "jpDeals.gapThinSales",
   no_sale_30d: "jpDeals.gapNoSale30d",
   no_price: "jpDeals.gapNoPrice",
@@ -475,9 +499,12 @@ function gapSentence(row: JpDealRow, t: Translate, language: string): string | n
   const gap = row.tcgplayer_gap;
   if (!gap) return null;
   if (gap === "under_floor") {
-    return row.anchor_usd != null && row.tcgplayer_net_usd != null
-      ? t("jpDeals.gapUnderFloor", {
-          anchor: formatUsd(row.anchor_usd),
+    // A list price that binds is what the net is of (trip6-v4), so it is
+    // the price quoted beside the net.
+    const exitUsd = tcgplayerSellsAt(row);
+    return exitUsd != null && row.tcgplayer_net_usd != null
+      ? t(row.tcgplayer_list_binds ? "jpDeals.gapUnderFloorList" : "jpDeals.gapUnderFloor", {
+          anchor: formatUsd(exitUsd),
           net: formatUsd(row.tcgplayer_net_usd),
           floor: formatUsdWhole(TCGPLAYER_FLOOR_USD),
         })
@@ -488,7 +515,70 @@ function gapSentence(row: JpDealRow, t: Translate, language: string): string | n
       ? t("jpDeals.gapStaleSale", { date: formatDate(row.anchor_last_sale, language) })
       : t("jpDeals.gapStaleSaleNoDate");
   }
+  if (gap === "no_live_ask") return t("jpDeals.gapNoLiveAsk", { hours: STALE_US_LISTING_HOURS });
   return t(GAP_LABEL[gap] ?? "jpDeals.gapUnknown");
+}
+
+// Why the copies would be listed at a line's list price, in words.
+function listReason(list: Exclude<JpDealListPrice, { kind: "none" }>, t: Translate): string {
+  return list.basis === "estimate_floor" && list.estimate != null
+    ? t("jpDeals.listFloor", { pct: Math.round(LIST_ESTIMATE_FLOOR * 100), estimate: formatUsd(list.estimate) })
+    : t("jpDeals.listCheapest");
+}
+
+// A trip6-v4 line's TCGplayer chain in the US value column: the price used,
+// which of the two it is, then each figure with what it includes.
+function ChainCell({ chain, anchorText, listWhy }: { chain: JpDealChain; anchorText: string | null; listWhy: string | null }) {
+  const { t } = useTranslation();
+  if (chain.used == null) return null;
+  const usedKey = chain.usedIs === "list" ? "jpDeals.chainUsedList" : chain.list.kind === "none" ? "jpDeals.chainUsed85Only" : "jpDeals.chainUsed85";
+  return (
+    <>
+      <span data-testid="jp-deals-chain-used">{formatUsd(chain.used)}</span>
+      <span className={NOTE}>{t(usedKey)}</span>
+      {chain.sold != null && (
+        <span className={NOTE} data-testid="jp-deals-chain-sold">
+          {anchorText
+            ? t("jpDeals.chainSoldFrom", { price: formatUsd(chain.sold), source: anchorText })
+            : t("jpDeals.chainSold", { price: formatUsd(chain.sold) })}
+        </span>
+      )}
+      {chain.realized != null && (
+        <span className={NOTE} data-testid="jp-deals-chain-85">{t("jpDeals.chain85", { price: formatUsd(chain.realized) })}</span>
+      )}
+      {chain.list.kind !== "none" && (
+        <span className={NOTE} data-testid="jp-deals-list-price">
+          {t("jpDeals.chainList", { price: formatUsd(chain.list.list), why: listWhy ?? "" })}
+        </span>
+      )}
+      {chain.net != null && (
+        <span className={NOTE} data-testid="jp-deals-chain-net">
+          {t(chain.stage === "after_list" ? "jpDeals.chainNetList" : "jpDeals.chainNet85", { price: formatUsd(chain.net) })}
+        </span>
+      )}
+    </>
+  );
+}
+
+// The chain in one line, for the profit cell's tooltip and the row under a
+// line on a phone; null without a sold price and a net.
+function chainShort(chain: JpDealChain, t: Translate): string | null {
+  if (chain.sold == null || chain.net == null) return null;
+  const sold = formatUsd(chain.sold);
+  const net = formatUsd(chain.net);
+  if (chain.used == null || chain.realized == null) return t("jpDeals.chainShortOld", { sold, net });
+  const realized = formatUsd(chain.realized);
+  const used = formatUsd(chain.used);
+  if (chain.list.kind === "none") return t("jpDeals.chainShortNoList", { sold, realized, used, net });
+  return t("jpDeals.chainShort", {
+    sold,
+    realized,
+    list: formatUsd(chain.list.list),
+    used,
+    which: t(chain.usedIs === "list" ? "jpDeals.chainWhichList" : "jpDeals.chainWhich85"),
+    net,
+    after: t(chain.stage === "after_list" ? "jpDeals.chainAfterList" : "jpDeals.chainAfter85"),
+  });
 }
 
 // The Card Kingdom sentence of a line. A conflicting or unchecked bid is named
@@ -504,7 +594,7 @@ function ckSentence(note: JpDealCkNote, row: JpDealRow, gap: string | null, t: T
     case "exit_beats":
       return t("jpDeals.ckBeats", { x: formatUsd(note.by) });
     case "exit_under_floor":
-      return t("jpDeals.ckUnderFloor", {
+      return t(note.listUsed ? "jpDeals.ckUnderFloorList" : "jpDeals.ckUnderFloor", {
         net: formatUsd(note.tcgplayerNet),
         anchor: formatUsd(note.anchor),
         floor: formatUsdWhole(TCGPLAYER_FLOOR_USD),
@@ -545,6 +635,9 @@ function DealRow({ row, v3, stale, cardCopies }: { row: JpDealRow; v3: boolean; 
   // Built only when the line has a sold anchor: a Card Kingdom line may have none.
   const anchorKey = row.anchor_source ? ANCHOR_LABEL[row.anchor_source] : undefined;
   const anchorText = anchorKey ? t(anchorKey, { days: String(row.anchor_window_days ?? "") }) : null;
+  // The price the copies would be listed at (trip6-v4), and why.
+  const list = listPriceOf(row);
+  const listWhy = list.kind === "none" ? null : listReason(list, t);
   const sales = row.sales_60d != null ? t("jpDeals.sales60d", { n: String(row.sales_60d) }) : null;
   const copiesTitle = t(row.available_quantity != null ? "jpDeals.copiesTitleStock" : "jpDeals.copiesTitle", {
     cap: String(row.copy_cap),
@@ -602,9 +695,15 @@ function DealRow({ row, v3, stale, cardCopies }: { row: JpDealRow; v3: boolean; 
   // value and its source and, on an older build, the 60-day sales (a newer
   // build shows those with the days of supply).
   const anchorTitle = anchorText && row.anchor_usd != null ? `${anchorText}: ${formatUsd(row.anchor_usd)}` : null;
+  // The TCGplayer chain in one line: the profit cell's tooltip, and the row
+  // under a line on a phone, where the US value column is hidden.
+  const chain = chainOf(row);
+  const chainLine = row.anchor_usd != null && chain.net != null ? chainShort(chain, t) : null;
+  const stage = stageOf(row);
+  const profitLabel = t(stage === "cardkingdom" ? "jpDeals.profitAfterCardKingdom" : stage === "after_list" ? "jpDeals.profitAfterList" : "jpDeals.profitAfter85");
   const profitTitle = exit === "cardkingdom"
     ? ckFull ?? undefined
-    : [anchorTitle, v3 ? null : sales].filter(Boolean).join(" · ") || undefined;
+    : [chainLine ?? anchorTitle, v3 ? null : sales].filter(Boolean).join(" · ") || undefined;
 
   const shopBlock = (
     <>
@@ -716,9 +815,19 @@ function DealRow({ row, v3, stale, cardCopies }: { row: JpDealRow; v3: boolean; 
         </TableCell>
         <TableCell className={cn(CELL, "text-right align-top tabular-nums")} title={profitTitle} data-testid="jp-deals-profit">
           <span className="font-medium text-emerald-600 dark:text-emerald-400">+{formatUsd(row.profit_usd)}</span>
+          {/* What the figure already includes, so whether the 85% came off is never a guess. */}
+          <span className={cn(NOTE, "@max-xl:w-full")} data-testid="jp-deals-profit-stage">{profitLabel}</span>
           <span className="block text-xs text-muted-foreground @max-xl:whitespace-normal" title={copiesTitle}>
             {t(row.copies > 1 ? "jpDeals.copiesMany" : "jpDeals.copiesOne", { n: String(row.copies) })}
           </span>
+          {row.copies > 1 && (
+            <span className="block text-xs text-muted-foreground @max-xl:whitespace-normal" data-testid="jp-deals-line-profit">
+              {t("jpDeals.profitLine", { total: formatUsd(row.profit_usd * row.copies) })}
+            </span>
+          )}
+          {chainLine && exit === "tcgplayer" && (
+            <span className={cn(NOTE, "hidden @xl:block @[40rem]:hidden")} data-testid="jp-deals-chain-mid">{chainLine}</span>
+          )}
           {v3 && <span className="block text-xs text-muted-foreground @max-xl:hidden" data-testid="jp-deals-exit">{exitText}</span>}
           {sentence && <span className={cn(NOTE, "@max-xl:hidden")} data-testid="jp-deals-ck-note">{sentence}</span>}
           {v3 && supply.kind !== "unknown" && (
@@ -730,10 +839,15 @@ function DealRow({ row, v3, stale, cardCopies }: { row: JpDealRow; v3: boolean; 
         <TableCell className="hidden text-right align-top tabular-nums @[40rem]:table-cell" data-testid="jp-deals-us-value">
           {gap ? (
             <span className={cn(NOTE, "text-sm text-foreground")}>{gap}</span>
+          ) : chain.used != null ? (
+            // trip6-v4: the price used, then the whole chain, each figure
+            // saying what it includes.
+            <ChainCell chain={chain} anchorText={anchorText} listWhy={listWhy} />
           ) : row.anchor_usd != null ? (
             <>
-              {formatUsd(row.anchor_usd)}
-              {anchorText && <span className={NOTE}>{anchorText}</span>}
+              <span data-testid="jp-deals-sold">{formatUsd(row.anchor_usd)}</span>
+              <span className={NOTE}>{anchorText ? t("jpDeals.soldBefore85From", { source: anchorText }) : t("jpDeals.soldBefore85")}</span>
+              {chain.net != null && <span className={NOTE}>{t("jpDeals.chainNet85", { price: formatUsd(chain.net) })}</span>}
             </>
           ) : null}
           {ckFull && <span className={NOTE}>{ckFull}</span>}
@@ -777,6 +891,9 @@ function DealRow({ row, v3, stale, cardCopies }: { row: JpDealRow; v3: boolean; 
               {sentence && <span data-testid="jp-deals-ck-note">{sentence}</span>}
             </span>
           )}
+          {chainLine && exit === "tcgplayer" && (
+            <span className="block text-xs text-muted-foreground" data-testid="jp-deals-chain-short">{chainLine}</span>
+          )}
         </TableCell>
       </TableRow>
     </>
@@ -808,7 +925,7 @@ function holdReason(hold: JpDealHoldRow, t: Translate): string {
 // are outside every total, and the header says so while the section is
 // closed. Collapsed by default: the list above is what to buy, this is what
 // to look at first.
-function HoldsSection({ holds }: { holds: JpDealHoldRow[] }) {
+function HoldsSection({ holds, listCap }: { holds: JpDealHoldRow[]; listCap: boolean }) {
   const { t } = useTranslation();
   return (
     <details className="group min-w-0 rounded-md border" data-testid="jp-deals-holds">
@@ -824,7 +941,7 @@ function HoldsSection({ holds }: { holds: JpDealHoldRow[] }) {
         ) : (
           <ul className="divide-y">
             {holds.map((h) => (
-              <HoldItem key={`${h.card_id}:${h.location_id}:${h.condition_id}`} hold={h} />
+              <HoldItem key={`${h.card_id}:${h.location_id}:${h.condition_id}`} hold={h} listCap={listCap} />
             ))}
           </ul>
         )}
@@ -833,7 +950,7 @@ function HoldsSection({ holds }: { holds: JpDealHoldRow[] }) {
   );
 }
 
-function HoldItem({ hold }: { hold: JpDealHoldRow }) {
+function HoldItem({ hold, listCap }: { hold: JpDealHoldRow; listCap: boolean }) {
   const { t, language } = useTranslation();
   const url = safeListingUrl(hold.listing_url);
   const ckUrl = safeListingUrl(hold.cardkingdom_url);
@@ -870,7 +987,11 @@ function HoldItem({ hold }: { hold: JpDealHoldRow }) {
           {hold.condition_code} · {t("jpDeals.read", { date: formatDateTime(utcIso(hold.ask_observed_at), language) })}
         </span>
         <span className="block text-xs text-muted-foreground">
-          {t("jpDeals.holdWouldBe", { profit: formatUsd(hold.profit_usd), exit: exitName })}
+          {t("jpDeals.holdWouldBe", {
+            profit: formatUsd(hold.profit_usd),
+            exit: exitName,
+            after: t(hold.exit_channel === "cardkingdom" ? "jpDeals.afterCardKingdom" : listCap ? "jpDeals.after85OrList" : "jpDeals.after85"),
+          })}
         </span>
         {(ckUrl || hold.cardkingdom_bid_usd != null) && (
           <span className="block text-xs text-muted-foreground">
