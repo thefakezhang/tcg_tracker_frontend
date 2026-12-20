@@ -1,13 +1,21 @@
 "use client";
 
 // Business health: the standing "how is my business doing" answer, read from
-// the business_*_v views (backend migration 000352) so the dashboard shows
-// the same numbers as any ad-hoc analysis: cancelled sales fully excluded,
-// all three sale tables and revenue-only bulk sales counted, reconciliation
-// exits separated.
+// the business_*_v views (backend migrations 000352 and 000729) so the
+// dashboard shows the same numbers as any ad-hoc analysis: cancelled sales
+// fully excluded, all three sale tables and revenue-only bulk sales counted,
+// reconciliation exits separated. The 000729 views (money tied up per trip,
+// weekly turnover, old stock, sell-through by price band) render through
+// MoneyTiedUpCards; see docs/business_health.md.
 import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useTranslation } from "@/lib/i18n";
+import type {
+  PriceBandRow, StockTurnoverRow, TripCapitalRow, WeeklyTurnoverRow,
+} from "@/lib/business-health";
+import {
+  OldStockCard, PriceBandCard, TripCapitalCard, WeeklyTurnoverCard,
+} from "./MoneyTiedUpCards";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
@@ -80,22 +88,36 @@ export default function BusinessHealthSection() {
   const [velocity, setVelocity] = useState<VelocityRow[]>([]);
   const [aging, setAging] = useState<AgingRow[]>([]);
   const [capitalContributed, setCapitalContributed] = useState<number | null>(null);
+  const [tripCapital, setTripCapital] = useState<TripCapitalRow[]>([]);
+  const [weeks, setWeeks] = useState<WeeklyTurnoverRow[]>([]);
+  const [stockTurnover, setStockTurnover] = useState<StockTurnoverRow | null>(null);
+  const [priceBands, setPriceBands] = useState<PriceBandRow[]>([]);
 
   const fetchAll = useCallback(async () => {
     const supabase = createClient();
-    const [pos, mon, seg, vel, age, trial] = await Promise.all([
+    const [pos, mon, seg, vel, age, trial, cap, week, stock, band] = await Promise.all([
       supabase.from("business_cash_position_v").select("*").single(),
       supabase.from("business_monthly_cashflow_v").select("*").order("period_month"),
       supabase.from("business_segment_economics_v").select("*").order("trip_id", { ascending: true, nullsFirst: false }),
       supabase.from("business_velocity_v").select("*").order("trip_id", { ascending: true, nullsFirst: false }),
       supabase.from("business_inventory_aging_v").select("*").order("age_bucket"),
       supabase.rpc("get_trial_balance"),
+      // Backend 000729. Until it is applied these return an error and no data,
+      // and the cards they feed stay hidden rather than showing zeros.
+      supabase.from("business_trip_capital_v").select("*"),
+      supabase.from("business_weekly_turnover_v").select("*").order("week_start"),
+      supabase.from("business_stock_turnover_v").select("*").maybeSingle(),
+      supabase.from("business_price_band_sell_through_v").select("*").order("band_order"),
     ]);
     setPosition((pos.data as CashPosition | null) ?? null);
     setMonths((mon.data as MonthRow[]) ?? []);
     setSegments((seg.data as SegmentRow[]) ?? []);
     setVelocity((vel.data as VelocityRow[]) ?? []);
     setAging((age.data as AgingRow[]) ?? []);
+    setTripCapital((cap.data as TripCapitalRow[] | null) ?? []);
+    setWeeks((week.data as WeeklyTurnoverRow[] | null) ?? []);
+    setStockTurnover((stock.data as StockTurnoverRow | null) ?? null);
+    setPriceBands((band.data as PriceBandRow[] | null) ?? []);
     // Owner capital is an equity credit (negative balance) in the GL; show
     // the contributed total as a positive number.
     const equity = ((trial.data as { code: string; balance_usd: number }[] | null) ?? [])
@@ -145,6 +167,16 @@ export default function BusinessHealthSection() {
         </Card>
       </div>
       <p className="text-xs text-muted-foreground">{t("finances.healthDeployedNote")}</p>
+
+      {/* Money tied up in stock and how fast it comes back (backend 000729) */}
+      <TripCapitalCard rows={tripCapital} />
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className="min-w-0 lg:col-span-2"><WeeklyTurnoverCard weeks={weeks} stock={stockTurnover} /></div>
+        <div className="min-w-0 space-y-4">
+          <OldStockCard stock={stockTurnover} />
+          <PriceBandCard rows={priceBands} />
+        </div>
+      </div>
 
       {/* Monthly cashflow */}
       <Card>
@@ -209,7 +241,10 @@ export default function BusinessHealthSection() {
 
       {/* Velocity */}
       <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-sm">{t("finances.healthVelocityTitle")}</CardTitle></CardHeader>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm">{t("finances.healthVelocityTitle")}</CardTitle>
+          <p className="text-xs text-muted-foreground">{t("finances.healthVelocitySoldOnly")}</p>
+        </CardHeader>
         <CardContent className="overflow-x-auto">
           <Table>
             <TableHeader><TableRow>
