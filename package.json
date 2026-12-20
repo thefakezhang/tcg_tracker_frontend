@@ -21,6 +21,7 @@
     "test:e2e:mercari-freshness": "bash scripts/e2e/run-mercari-freshness-fixture.sh",
     "test:e2e:mercari-crack-plays": "bash scripts/e2e/run-mercari-crack-plays-fixture.sh",
     "test:e2e:jp-shop-deals": "bash scripts/e2e/run-jp-shop-deals-fixture.sh",
+    "test:e2e:business-health": "bash scripts/e2e/run-business-health-fixture.sh",
     "test:e2e:sourcing": "bash scripts/e2e/run-sourcing-fixture.sh"
   },
   "dependencies": {

@@ -163,6 +163,7 @@ app/
     TwitterBuybacksView.tsx # Buybacks tab: source panel and overview cards with freshness badges, latest sheet, live bids, auto-accept and poller state; ?shop= opens a source's latest buylist with crops, grade/verification/search filters, price or recency sort, Show more
     twitter-buybacks.ts   # Buybacks types, fail-closed parsers, route loaders (501 -> null), and the pure filter, sort, source and crop helpers
     BalanceSheetCard.tsx  # Business-wide balance sheet card (get_balance_sheet RPC)
+    BusinessHealthSection.tsx # Finances -> Business Health: the business_*_v views (backend 000352, 000729), owner capital from get_trial_balance (docs/business_health.md)
     BuyerOrderView.tsx    # Buyer result-entry grid, save states, paste, and plan-switch fencing
     BuyerShell.tsx        # Minimal translated buyer shell and administrator preview wrapper
     BuyListContext.tsx    # Buy list state + CRUD operations (fetch, create, delete, add/remove entries)
@@ -229,6 +230,7 @@ app/
     mtg-jp-deals.ts       # Japan shop deals row types, the column lists per rules version (hasV3Columns, hasV4Columns) and the missing-schema test that falls back to the older lists, listPriceOf, tcgplayerSellsAt, stageOf and chainOf (the labelled price chain), filter and sorts, shop summary, new and stale tests, ckNote (what a line says about Card Kingdom), the summary's exit split
     UsJapanBuysView.tsx   # US to Japan buys (MTG): the daily build of cards whose Hareruya or Cardrush bid clears the bar on landed US cost; every clearing row by default, held rows behind a banner per shop and language, the tax wording read from the build's own rate, empty state until backend migration 000717 exists (docs/us_japan_buys.md)
     mtg-us-jp-buys.ts     # US to Japan buys row and build types, column lists, filter and sorts, totals, held-row groups, series parser and held-row banners, tax wording, age tests, missing-relation test
+    MoneyTiedUpCards.tsx  # Business Health cards for backend 000729: money tied up per trip (cash cost incl. lot-level costs, sold for money vs written off), weekly turnover chart and weeks of stock, old stock against the 15% target, latest trip's sell-through by price band
     MtgAliasesTab.tsx     # MTG text-variance alias manager (mtg_card_aliases)
     MtgCardIndex.tsx      # MTG catalog tab of the Card Index
     MtgPrintingBadges.tsx # EN/JP language and foil badges beside an MTG card's name (table, tile, detail)
@@ -342,6 +344,7 @@ lib/
   keyboard-activation.ts  # Enter/Space activation helper for actionable rows
   local-storage.ts        # Guarded localStorage read/write (try/catch; absent on the server) for per-viewer preferences
   money.ts                # Shared USD formatting and native -> USD conversion helpers
+  business-health.ts      # Row types for the backend 000729 views, OLD_STOCK_TARGET, trip ordering, tied-up state, chart axis and band selection
   mercari-freshness.ts    # Mercari Leads feed freshness: parser, the 120-minute limit and the estate chain-down check's two rules (leadFreshness), shared by route and tab
   mutation-error.ts       # Normalizes Supabase or thrown mutation errors into readable text
   platform-url.ts         # Canonical platform item URLs, copied-URL parsing, platform inference, search links
@@ -1086,6 +1089,7 @@ The authoritative schema is `docs/schema.md` in the backend repository; this tab
 | `inventory_holdings_v` (view) | current on-hand holdings at exact identity with allocated cost; `variant_label` is the composed Pokemon variant label |
 | `inventory_economics_v` (view) | line-level lifecycle economics (direct, landed, sale, profit) for Finances |
 | `inventory_theoretical_roi_v` (view) | mark-to-market ROI per finalized lot line, valued at the leg's exit market |
+| `business_trip_capital_v`, `business_weekly_turnover_v`, `business_stock_turnover_v`, `business_price_band_sell_through_v` (views) | Business Health (backend 000729, #3412): per trip the own money in net of the round trip (lots at their cash cost, lot-level costs included), money back and still tied up (equal to the trip P&L's net cash, which 000729 makes count lot-level costs), and stock sold for money vs written off; 12 weeks of cost sold and net proceeds; on-hand cost, old-stock share and weeks of stock; the import leg's sell-through by unit landed cost band, write-offs apart. The section hides these cards while the views are absent (docs/business_health.md) |
 | `active_deal_watchlist_v` (view) | active watch rules joined to the latest D1 price event |
 | `trip_deal_watchlist_v` (view) | trip-scoped watchlist with each observed card's arbitrage figures |
 | `card_browser_source_options_v` (view) | source and side combinations that currently have summary evidence |

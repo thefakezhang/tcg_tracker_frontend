@@ -404,12 +404,15 @@ describe("MTG printing identity in the lot workspace", () => {
   });
 });
 
+// These count only the requests made with the test's own signal: a component
+// unmounted by an earlier test can still finish a read after beforeEach has
+// cleared the log, which made a whole-log count flaky on a loaded machine.
 describe("optional ROI read cancellation", () => {
   it("does not start a request for an already aborted signal", async () => {
     const controller = new AbortController();
     controller.abort();
     await expect(fetchRoiLines({ lotId: 1 }, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
-    expect(requests).toHaveLength(0);
+    expect(requests.filter((r) => r.signal === controller.signal)).toHaveLength(0);
   });
 
   it("stops before the next page even if transport ignores abort", async () => {
@@ -421,8 +424,9 @@ describe("optional ROI read cancellation", () => {
     controller.abort();
     pending.reply([roi(1)]);
     await rejected;
-    expect(requests).toHaveLength(1);
-    expect(requests[0].signal).toBe(controller.signal);
+    const mine = requests.filter((r) => r.signal === controller.signal);
+    expect(mine).toHaveLength(1);
+    expect(mine[0].table).toBe("inventory_theoretical_roi_v");
   });
 });
 
