@@ -4,6 +4,7 @@ The **Japan shop deals** view (`JapanShopDealsView.tsx`, slug `jp-shop-deals`, u
 It is the year-round form of a buy list once built by hand, backend #3200.
 Rules `trip6-v3` (backend #3272, migration 000720) add the copies already held, days of supply, Card Kingdom as a second exit, and the asks a check held back.
 Rules `trip6-v4` (backend #3394, migration 000726) cap what a copy realizes on TCGplayer at the price it would be listed at, and the page shows that price beside the exit.
+Rules `trip6-v5` (backend #3395, migration 000730) work that price from the competing TCGplayer listings themselves, and add two reasons for it: the playset price and the sales estimate.
 The other direction, cards bought in the US for a Japanese shop's bid, is the US to Japan buys view (`docs/us_japan_buys.md`).
 
 ## Architecture
@@ -22,6 +23,7 @@ The page and the backend ship in either order, so the page must read the databas
   A `trip6-v1` or `trip6-v2` build is read with `JP_DEAL_COLS_V2` and `JP_DEAL_BUILD_COLS_V2`, the lists as they were before 000720, and the holds view is not read at all.
   A `trip6-v3` build is read with `JP_DEAL_COLS_V3` and `JP_DEAL_BUILD_COLS`.
   Any later version is read with `JP_DEAL_COLS`, which adds the 000726 columns, so the backend must not write a new rules version before its migration is applied.
+  `trip6-v5` adds no column, only two values of `tcgplayer_list_basis`, so it is read as a `trip6-v4` build; `usesListingDepth` picks its rules note.
 - A build of a rules version can only exist after its migration, because its INSERT names the new columns.
   So on the forward rollout the page never names a column or a view the database lacks.
 - The newest build row is first read with the old list, because its rules version is not known until then; a `trip6-v3` build's row is read once more by id for the Card Kingdom part of its totals.
@@ -75,8 +77,24 @@ The chain of a `trip6-v4` line, in the US value column (headed "TCGplayer: sold,
 | the price used, first and largest | `tcgplayer_exit_usd` | "used: the list price, lower than 85% of sold", or "used: 85% of sold, lower than the list price" |
 | the sold price | `anchor_usd` | "sold {price}, before 85%", with where it came from |
 | 85% of it | `tcgplayer_realized_usd` | "85% of sold {price}" |
-| the list price | `tcgplayer_list_usd`, `tcgplayer_list_basis` | "list {price}: a cent under the cheapest TCGplayer copy", or the share of the sales estimate, with the estimate |
+| the list price | `tcgplayer_list_usd`, `tcgplayer_list_basis` | "list {price}: " and why, by basis (below) |
 | the net per copy | `tcgplayer_net_usd` | "after 85% and fees", or "after fees (list price, no 85%)" when the list price was used |
+
+The reason beside the list price, by `tcgplayer_list_basis` (`listReason`):
+
+| basis | from | reason |
+|---|---|---|
+| `cheapest` | `trip6-v4` | "a cent under the cheapest TCGplayer copy" |
+| `estimate_floor` | `trip6-v4` | "90% of the {estimate} sales estimate, above the cheapest TCGplayer copy" |
+| `playset`, at or over the estimate's floor | `trip6-v5` | "a cent under the 4th competing TCGplayer copy, counted from the cheapest (the playset rule, with 4 or more of your copies)" |
+| `playset`, under the floor | `trip6-v5` | "a cent under the 4th competing TCGplayer copy, counted from the cheapest: 4 competing copies are listed under 90% of the {estimate} sales estimate" |
+| `estimate` | `trip6-v5` | "the {estimate} sales estimate: competitors list fewer than 4 copies" |
+
+The backend gives a `playset` list price two ways: the playset rule for 4 or more of your copies, and the floor giving way to 4 competing copies listed under it, whatever your copies.
+Only the second sits under the floor (90% of the estimate, rounded up to the cent), so `playsetUnderFloor` tells them apart from the stored list price and estimate; it computes no price.
+A basis the page does not know reads as the cheapest copy.
+The reason only says which rule set the list price; whether the 85% came off is said by the price used and the net, as for every basis.
+The rules note of a `trip6-v5` build (`jpDeals.rulesNoteV5`) words the list price the same way: a cent under the cheapest competing copy, or under the 4th for 4 or more copies, never under the floor unless 4 competing copies are listed under it.
 
 - The profit per copy carries its label under it: "after 85%, fees and cost", "after fees and cost (list price, no 85%)" when the list price was used, or "after Card Kingdom's allowances and cost, not the 85%" on a Card Kingdom line.
   The profit for the line, the profit a copy times the copies, is shown when a line has more than one copy.
@@ -168,8 +186,8 @@ Every control is 44 pixels tall on a phone.
 
 ## Checks
 
-- `mtg-jp-deals.test.ts`: the column lists for each rules version, every threshold, the sorts and filters, `ckNote` for each kind, `listPriceOf`, `tcgplayerSellsAt`, `stageOf`, `chainOf`, the missing-schema codes and the exit split.
-- `JapanShopDealsView.test.tsx`: the reads made on a `trip6-v2`, a `trip6-v3` and a `trip6-v4` build, a `trip6-v3` build on a database without its columns, a `trip6-v4` build on a database without the 000726 columns, a failed second build read, a line with no sold anchor, the labelled chain of a line where the list price is used, where it is over the sold value and where it is between that share of the sold value and the sold value, the labels of every figure on older builds, a card with no recent TCGplayer listing, the bid in the ask cell, the conflict wording, the exit split, the holds, a holds read that fails once, and one that fails until Retry.
+- `mtg-jp-deals.test.ts`: the column lists for each rules version, every threshold, the sorts and filters, `ckNote` for each kind, `listPriceOf` with every basis and an unknown one, `playsetUnderFloor`, `usesListingDepth`, `tcgplayerSellsAt`, `stageOf`, `chainOf`, the missing-schema codes and the exit split.
+- `JapanShopDealsView.test.tsx`: the reads made on a `trip6-v2`, a `trip6-v3` and a `trip6-v4` build, a `trip6-v3` build on a database without its columns, a `trip6-v4` build on a database without the 000726 columns, a failed second build read, a line with no sold anchor, the labelled chain of a line where the list price is used, where it is over the sold value and where it is between that share of the sold value and the sold value, the labels of every figure on older builds, a card with no recent TCGplayer listing, a `trip6-v5` build's playset price over and under the floor and its sales estimate list price in English and Japanese with its rules note, the bid in the ask cell, the conflict wording, the exit split, the holds, a holds read that fails once, and one that fails until Retry.
 - `npm run test:e2e:jp-shop-deals` renders the real view at `app/e2e/jp-shop-deals`, beside the real sidebar and inside the dashboard's main pane, in a browser at 320, 360, 390, 768, 1024, 1280 and 1440 pixels, in English and Japanese.
   It plays the database before the migration (every newer column refused with 42703, no holds view), a `trip6-v3` build, a `trip6-v3` build whose holds read fails once or until Retry, and a `trip6-v3` build on a database without its columns.
   It checks the view's width against the dashboard's geometry, no horizontal page scroll, a table that fits its box, the columns shown at each width and 44 pixel controls on a phone.

@@ -2,7 +2,8 @@
 // rules trip6-v3 with held stock, days of supply and the Card Kingdom exit,
 // backend #3272, migration 000720; rules trip6-v4, what a copy realizes on
 // TCGplayer capped at the price it would be listed at, backend #3394,
-// migration 000726).
+// migration 000726; rules trip6-v5, that price worked from the competing
+// TCGplayer listings themselves, backend #3395, migration 000730).
 //
 // The backend job build-mtg-jp-deals writes one build twice a day: Near Mint
 // asks at the twelve Japanese MTG shops we read that clear a US exit, under
@@ -26,7 +27,14 @@ export type JpDealTcgplayerGap = "under_floor" | "stale_sale" | "thin_sales" | "
 
 // Which rule set a line's TCGplayer list price (trip6-v4): a cent under the
 // cheapest TCGplayer copy, or the floor at a share of the sales estimate.
-export type JpDealListBasis = "cheapest" | "estimate_floor";
+// From trip6-v5 (backend migration 000730) also "playset", a cent under the
+// PLAYSET_COPIES-th competing copy counted from the cheapest (the playset rule
+// for that many or more of your copies, or the floor yielding to that many
+// competing copies listed under it), and "estimate", the sales estimate in
+// full where competitors list fewer than PLAYSET_COPIES copies.
+export type JpDealListBasis = "cheapest" | "estimate_floor" | "playset" | "estimate";
+
+const LIST_BASES: ReadonlySet<string> = new Set<JpDealListBasis>(["cheapest", "estimate_floor", "playset", "estimate"]);
 
 // Card Kingdom's bid against the card's own US price. Only "ok" can be an exit
 // or carry a profit figure.
@@ -158,6 +166,7 @@ export const JP_DEAL_COLS = [
 // ship before the backend does.
 const RULES_BEFORE_000720: ReadonlySet<string> = new Set(["trip6-v1", "trip6-v2"]);
 const RULES_BEFORE_000726: ReadonlySet<string> = new Set([...RULES_BEFORE_000720, "trip6-v3"]);
+const RULES_BEFORE_DEPTH: ReadonlySet<string> = new Set([...RULES_BEFORE_000726, "trip6-v4"]);
 
 // True when a build of this rules version carries the 000720 columns, its
 // Card Kingdom totals and its holds: its lines are read with JP_DEAL_COLS_V3
@@ -171,6 +180,14 @@ export function hasV3Columns(rulesVersion: string | null | undefined): boolean {
 // TCGplayer list price: its lines are read with JP_DEAL_COLS.
 export function hasV4Columns(rulesVersion: string | null | undefined): boolean {
   return !!rulesVersion && !RULES_BEFORE_000726.has(rulesVersion);
+}
+
+// True when a build of this rules version worked its list prices from the
+// competing TCGplayer listings the backend stores (trip6-v5, backend #3395):
+// its lines read with the same columns as a trip6-v4 build, and only the
+// rules note words the list price differently.
+export function usesListingDepth(rulesVersion: string | null | undefined): boolean {
+  return !!rulesVersion && !RULES_BEFORE_DEPTH.has(rulesVersion);
 }
 
 // What PostgREST answers when a read names a column or a relation the
@@ -309,6 +326,8 @@ export const CK_MAX_BID_AGE_HOURS = 36; // a bid older than this at the build is
 export const TCGPLAYER_FLOOR_USD = 5; // the marketplace floor under which TCGplayer is not an exit
 // The backend's trip6-v4 constants the wording quotes (internal/mtgjpdeals/listprice.go, rules.go).
 export const LIST_ESTIMATE_FLOOR = 0.9; // the list price is never under this share of the sales estimate
+// The backend's trip6-v5 constant the wording quotes (internal/mtgjpdeals/listprice.go PlaysetCopies).
+export const PLAYSET_COPIES = 4; // the copies a playset buyer wants: the playset rule counts competing copies to it
 export const TCGPLAYER_REALIZATION = 0.85; // the share of the sold value a copy realizes, unless the list price is lower
 
 // A build's profit as the summary prints it: the total, and its two exits
@@ -432,9 +451,20 @@ export function listPriceOf(
   return {
     kind: row.tcgplayer_list_binds ? "binds" : "above",
     list,
-    basis: row.tcgplayer_list_basis === "estimate_floor" ? "estimate_floor" : "cheapest",
+    basis: row.tcgplayer_list_basis && LIST_BASES.has(row.tcgplayer_list_basis) ? row.tcgplayer_list_basis : "cheapest",
     estimate: row.tcgplayer_sales_estimate_usd ?? null,
   };
+}
+
+// Whether a "playset" list price sits under the sales estimate's floor, so
+// that it is there because PLAYSET_COPIES competing copies are listed under
+// the floor and the floor gave way to them, rather than because the playset
+// rule raised it (over the floor). The floor is the backend's: the share of
+// the estimate rounded up to the cent. Wording only.
+export function playsetUnderFloor(list: Exclude<JpDealListPrice, { kind: "none" }>): boolean {
+  if (list.basis !== "playset" || list.estimate == null) return false;
+  const floorCents = Math.ceil(Math.round(LIST_ESTIMATE_FLOOR * list.estimate * 100 * 1e6) / 1e6);
+  return Math.round(list.list * 100) < floorCents;
 }
 
 // A line's exit. A build before trip6-v3 had one, and its rows carry no column.

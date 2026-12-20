@@ -15,6 +15,7 @@ import {
   JP_DEAL_HOLD_COLS,
   LIST_ESTIMATE_FLOOR,
   NEW_WINDOW_HOURS,
+  PLAYSET_COPIES,
   STALE_BUILD_HOURS,
   STALE_READ_HOURS,
   STALE_US_LISTING_HOURS,
@@ -35,6 +36,7 @@ import {
   isStaleRead,
   isStaleUsListing,
   listPriceOf,
+  playsetUnderFloor,
   safeListingUrl,
   shopSummaries,
   chainOf,
@@ -42,6 +44,7 @@ import {
   stageOf,
   supplyOf,
   tcgplayerSellsAt,
+  usesListingDepth,
   utcIso,
   variantWords,
   type JpDealHoldRow,
@@ -165,12 +168,21 @@ describe("the column lists", () => {
   it("reads a trip6-v4 build, and any later one, with the 000726 columns", () => {
     for (const older of ["trip6-v1", "trip6-v2", "trip6-v3"]) expect(hasV4Columns(older)).toBe(false);
     expect(hasV4Columns("trip6-v4")).toBe(true);
+    expect(hasV4Columns("trip6-v5")).toBe(true);
+    expect(hasV3Columns("trip6-v5")).toBe(true);
     expect(hasV4Columns("rules-v9")).toBe(true);
     expect(JP_DEAL_COLS.startsWith(`${JP_DEAL_COLS_V3},`)).toBe(true);
     expect(JP_DEAL_COLS.split(",").filter((c) => !JP_DEAL_COLS_V3.split(",").includes(c))).toEqual([
       "tcgplayer_list_usd", "tcgplayer_list_basis", "tcgplayer_list_binds", "tcgplayer_sales_estimate_usd",
       "tcgplayer_exit_usd", "tcgplayer_realized_usd",
     ]);
+  });
+  it("words a trip6-v5 build's list prices from the competing listings, with no new column", () => {
+    for (const older of ["trip6-v1", "trip6-v2", "trip6-v3", "trip6-v4"]) expect(usesListingDepth(older)).toBe(false);
+    expect(usesListingDepth("trip6-v5")).toBe(true);
+    expect(usesListingDepth("rules-v9")).toBe(true);
+    expect(usesListingDepth(null)).toBe(false);
+    expect(usesListingDepth("")).toBe(false);
   });
   it("falls back to the old lists when the version is missing", () => {
     expect(hasV3Columns(null)).toBe(false);
@@ -520,9 +532,41 @@ describe("listPriceOf", () => {
       kind: "above", list: 50.01, basis: "cheapest", estimate: null,
     });
   });
-  it("quotes the backend's floor", () => {
+  it("reads the two bases a trip6-v5 build adds", () => {
+    expect(listPriceOf({ tcgplayer_list_usd: 21.49, tcgplayer_list_basis: "playset", tcgplayer_list_binds: true })).toEqual({
+      kind: "binds", list: 21.49, basis: "playset", estimate: null,
+    });
+    expect(listPriceOf({
+      tcgplayer_list_usd: 24, tcgplayer_list_basis: "estimate", tcgplayer_list_binds: false, tcgplayer_sales_estimate_usd: 24,
+    })).toEqual({ kind: "above", list: 24, basis: "estimate", estimate: 24 });
+  });
+  it("reads a basis it does not know as the cheapest copy", () => {
+    const row = { tcgplayer_list_usd: 9.99, tcgplayer_list_basis: "guessed", tcgplayer_list_binds: true };
+    expect(listPriceOf(row as unknown as Parameters<typeof listPriceOf>[0])).toEqual({
+      kind: "binds", list: 9.99, basis: "cheapest", estimate: null,
+    });
+  });
+  it("quotes the backend's floor and playset", () => {
     expect(LIST_ESTIMATE_FLOOR).toBe(0.9);
     expect(TCGPLAYER_REALIZATION).toBe(0.85);
+    expect(PLAYSET_COPIES).toBe(4);
+  });
+});
+
+describe("playsetUnderFloor", () => {
+  const playset = (list: number, estimate: number | null) => ({ kind: "binds" as const, list, basis: "playset" as const, estimate });
+  it("is true where the playset price sits under the estimate's floor, rounded up to the cent", () => {
+    // 90% of $12.75 is $11.475, a floor of $11.48.
+    expect(playsetUnderFloor(playset(10.49, 12.75))).toBe(true);
+    expect(playsetUnderFloor(playset(11.47, 12.75))).toBe(true);
+    expect(playsetUnderFloor(playset(11.48, 12.75))).toBe(false);
+    // 90% of $20 is $18.00 exactly, never a cent more for binary error.
+    expect(playsetUnderFloor(playset(17.99, 20))).toBe(true);
+    expect(playsetUnderFloor(playset(18, 20))).toBe(false);
+  });
+  it("is false with no estimate and for any other basis", () => {
+    expect(playsetUnderFloor(playset(10.49, null))).toBe(false);
+    expect(playsetUnderFloor({ kind: "binds", list: 10.49, basis: "cheapest", estimate: 12.75 })).toBe(false);
   });
 });
 
