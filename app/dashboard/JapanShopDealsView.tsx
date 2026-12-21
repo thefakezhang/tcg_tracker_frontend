@@ -28,6 +28,7 @@ import {
   JP_DEAL_COLS_V3,
   JP_DEAL_HOLD_COLS,
   LIST_ESTIMATE_FLOOR,
+  PLAYSET_COPIES,
   STALE_US_LISTING_HOURS,
   TCGPLAYER_REALIZATION,
   TCGPLAYER_FLOOR_USD,
@@ -47,12 +48,14 @@ import {
   isStaleUsListing,
   chainOf,
   listPriceOf,
+  playsetUnderFloor,
   safeListingUrl,
   shopSummaries,
   splitExitProfit,
   stageOf,
   supplyOf,
   tcgplayerSellsAt,
+  usesListingDepth,
   utcIso,
   variantWords,
   type JpDealAnchorSource,
@@ -321,13 +324,14 @@ export default function JapanShopDealsView() {
 
           <p className="text-xs text-muted-foreground" data-testid="jp-deals-rules">
             {hasV3Columns(build.rules_version)
-              ? t(hasV4Columns(build.rules_version) ? "jpDeals.rulesNoteV4" : "jpDeals.rulesNoteV3", {
+              ? t(usesListingDepth(build.rules_version) ? "jpDeals.rulesNoteV5" : hasV4Columns(build.rules_version) ? "jpDeals.rulesNoteV4" : "jpDeals.rulesNoteV3", {
                   keep: cardKingdomWording().keepPct,
                   bidLoss: cardKingdomWording().bidLossPct,
                   grading: cardKingdomWording().gradingPct,
                   postage: formatUsd(CK_POSTAGE_PER_COPY_USD),
                   floor: Math.round(LIST_ESTIMATE_FLOOR * 100),
                   realization: Math.round(TCGPLAYER_REALIZATION * 100),
+                  playset: PLAYSET_COPIES,
                 })
               : t("jpDeals.rulesNote")}
           </p>
@@ -519,11 +523,30 @@ function gapSentence(row: JpDealRow, t: Translate, language: string): string | n
   return t(GAP_LABEL[gap] ?? "jpDeals.gapUnknown");
 }
 
-// Why the copies would be listed at a line's list price, in words.
+// Why the copies would be listed at a line's list price, in words. The
+// chain's other labels say whether the 85% came off; this only says which
+// rule set the list price.
 function listReason(list: Exclude<JpDealListPrice, { kind: "none" }>, t: Translate): string {
-  return list.basis === "estimate_floor" && list.estimate != null
-    ? t("jpDeals.listFloor", { pct: Math.round(LIST_ESTIMATE_FLOOR * 100), estimate: formatUsd(list.estimate) })
-    : t("jpDeals.listCheapest");
+  const pct = Math.round(LIST_ESTIMATE_FLOOR * 100);
+  const n = PLAYSET_COPIES;
+  switch (list.basis) {
+    case "estimate_floor":
+      return list.estimate != null
+        ? t("jpDeals.listFloor", { pct, estimate: formatUsd(list.estimate) })
+        : t("jpDeals.listCheapest");
+    case "playset":
+      // Under the floor it is the floor giving way to n competing copies
+      // listed under it; at or over it, the playset rule.
+      return playsetUnderFloor(list) && list.estimate != null
+        ? t("jpDeals.listPlaysetFloor", { n, pct, estimate: formatUsd(list.estimate) })
+        : t("jpDeals.listPlayset", { n });
+    case "estimate":
+      return list.estimate != null
+        ? t("jpDeals.listEstimate", { n, estimate: formatUsd(list.estimate) })
+        : t("jpDeals.listEstimateBare", { n });
+    default:
+      return t("jpDeals.listCheapest");
+  }
 }
 
 // A trip6-v4 line's TCGplayer chain in the US value column: the price used,

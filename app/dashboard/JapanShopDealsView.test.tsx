@@ -852,3 +852,119 @@ describe("JapanShopDealsView on a trip6-v4 build", () => {
     expect(screen.getByTestId("jp-deals-rules").textContent).toContain("On TCGplayer a copy is expected to realize 85% of what the card sold for");
   });
 });
+// trip6-v5 lines: list prices worked from the competing TCGplayer listings,
+// with the two bases that adds. Every figure and name is made up.
+
+// Four or more copies: a cent under the 4th competing copy, the playset rule,
+// under 85% of the sold value and so the price used.
+const PLAYSET = v4Line({
+  card_id: 8,
+  name: "COPPER WAYFINDER",
+  set_code: "TSE",
+  card_number: "3",
+  tcgplayer_list_usd: 30,
+  tcgplayer_list_basis: "playset",
+  tcgplayer_list_binds: true,
+  tcgplayer_exit_usd: 30,
+  tcgplayer_net_usd: 20.86,
+  net_usd: 20.86,
+  profit_usd: 11.26,
+});
+
+// The same basis under the estimate's floor: the floor gave way to four
+// competing copies listed under it.
+const PLAYSET_UNDER_FLOOR = v4Line({
+  card_id: 9,
+  name: "TIDEMARK ARCHIVIST",
+  set_code: "TSE",
+  card_number: "11",
+  tcgplayer_list_usd: 33,
+  tcgplayer_list_basis: "playset",
+  tcgplayer_list_binds: true,
+  tcgplayer_sales_estimate_usd: 40,
+  tcgplayer_exit_usd: 33,
+});
+
+// Competitors list fewer than four copies: the copies would list at the
+// sales estimate, here over 85% of the sold value, which is used.
+const AT_ESTIMATE = v4Line({
+  card_id: 10,
+  name: "SLATE MENDICANT",
+  set_code: "TSE",
+  card_number: "27",
+  tcgplayer_list_usd: 41.5,
+  tcgplayer_list_basis: "estimate",
+  tcgplayer_list_binds: false,
+  tcgplayer_sales_estimate_usd: 41.5,
+});
+
+describe("JapanShopDealsView on a trip6-v5 build", () => {
+  beforeEach(() => {
+    db.build = build({ rules_version: "trip6-v5" });
+    db.lines = [v4Line({}), PLAYSET, PLAYSET_UNDER_FLOOR, AT_ESTIMATE];
+    db.holds = [hold({})];
+  });
+
+  it("reads the lines with the 000726 columns, as a trip6-v4 build", async () => {
+    show();
+    await screen.findByTestId("jp-deals-table");
+    expect(reads).toEqual([
+      { table: "mtg_jp_shop_deal_builds", select: JP_DEAL_BUILD_COLS_V2 },
+      { table: "mtg_jp_shop_deal_builds", select: JP_DEAL_BUILD_COLS },
+      { table: "mtg_jp_shop_deals_v", select: JP_DEAL_COLS },
+      { table: "mtg_jp_shop_deal_holds_v", select: JP_DEAL_HOLD_COLS },
+    ]);
+    expect(screen.getByTestId("jp-deals-value-head").textContent).toBe("TCGplayer: sold, used, net");
+    expect(screen.queryByTestId("jp-deals-schema-behind")).toBeNull();
+  });
+
+  it("names the playset price in the chain, with what the used figure includes", async () => {
+    show();
+    await screen.findByTestId("jp-deals-table");
+    const playset = lineOf("COPPER WAYFINDER");
+    expect(within(playset).getByTestId("jp-deals-us-value").textContent).toBe(
+      "$30.00used: the list price, lower than 85% of sold"
+      + "sold $44.00, before 85% (TCGplayer sold, 14-day median)"
+      + "85% of sold $37.40"
+      + "list $30.00: a cent under the 4th competing TCGplayer copy, counted from the cheapest (the playset rule, with 4 or more of your copies)"
+      + "nets $20.86 a copy after fees (list price, no 85%)"
+      + "Card Kingdom bids $30.00 for 4 and nets $23.95 a copy after its own allowances, not the 85%",
+    );
+    expect(within(playset).getByTestId("jp-deals-profit-stage").textContent).toBe("a copy, after fees and cost (list price, no 85%)");
+    expect(within(lineOf("TIDEMARK ARCHIVIST")).getByTestId("jp-deals-list-price").textContent).toBe(
+      "list $33.00: a cent under the 4th competing TCGplayer copy, counted from the cheapest: 4 competing copies are listed under 90% of the $40.00 sales estimate",
+    );
+  });
+
+  it("names the sales estimate where competitors list fewer than a playset", async () => {
+    show();
+    await screen.findByTestId("jp-deals-table");
+    const line = lineOf("SLATE MENDICANT");
+    expect(within(line).getByTestId("jp-deals-list-price").textContent).toBe(
+      "list $41.50: the $41.50 sales estimate: competitors list fewer than 4 copies",
+    );
+    // Over 85% of the sold value: 85% of sold is used, and the net says so.
+    expect(within(line).getByTestId("jp-deals-chain-used").textContent).toBe("$37.40");
+    expect(within(line).getByTestId("jp-deals-us-value").textContent).toContain("used: 85% of sold, lower than the list price");
+    expect(within(line).getByTestId("jp-deals-us-value").textContent).toContain("nets $31.95 a copy after 85% and fees");
+  });
+
+  it("describes the playset rule in the rules note", async () => {
+    show();
+    await screen.findByTestId("jp-deals-table");
+    expect(screen.getByTestId("jp-deals-rules").textContent).toContain(
+      "or the price the copies would list at when that is lower (a cent under the cheapest competing TCGplayer copy, or under the 4th when you would list 4 or more, never under 90% of the sales estimate unless 4 competing copies are listed under it), never both;",
+    );
+  });
+
+  it("says the same in Japanese", async () => {
+    window.localStorage.setItem("language", "ja");
+    show();
+    await screen.findByTestId("jp-deals-table");
+    expect(within(lineOf("COPPER WAYFINDER")).getByTestId("jp-deals-list-price").textContent).toContain(
+      "競合の出品を安い順に数えて4枚目より1セント安い価格 (手持ちが4枚以上のときのプレイセットの規則)",
+    );
+    expect(within(lineOf("SLATE MENDICANT")).getByTestId("jp-deals-list-price").textContent).toContain("販売推定額$41.50 (競合の出品が4枚未満のため)");
+  });
+});
+
