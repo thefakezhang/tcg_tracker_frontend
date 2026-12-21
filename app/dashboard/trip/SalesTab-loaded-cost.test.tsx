@@ -60,7 +60,8 @@ const SALE = {
 beforeEach(() => {
   localStorage.clear();
   transport.ledger = [SALE];
-  transport.overhead = [{ game: "pokemon", sale_id: 11, trip_overhead_alloc_usd: "15.00" }];
+  // A booked (frozen) share: no provisional mark.
+  transport.overhead = [{ game: "pokemon", sale_id: 11, overhead_alloc_usd: "15.00", overhead_status: "frozen" }];
   transport.overheadFails = false;
   vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false })));
 });
@@ -99,6 +100,14 @@ describe("Sales history shows the fully loaded cost", () => {
     expect(screen.getByText("8.3%")).toBeTruthy();
   });
 
+  it("marks a share that is still a provisional estimate", async () => {
+    transport.overhead = [{ game: "pokemon", sale_id: 11, overhead_alloc_usd: "15.00", overhead_status: "provisional" }];
+    await renderTab();
+    const cost = await screen.findByText("Fully loaded cost $45~");
+    expect(cost.getAttribute("title")).toMatch(/provisional estimate/);
+    expect(screen.getByText("$5 · 8.3%~")).toBeTruthy();
+  });
+
   it("treats a sale with no travel row as carrying none", async () => {
     transport.overhead = [];
     await renderTab();
@@ -110,7 +119,7 @@ describe("Sales history shows the fully loaded cost", () => {
     transport.overheadFails = true;
     await renderTab();
     const cost = await screen.findByText("Fully loaded cost $30*");
-    expect(cost.getAttribute("title")).toBe("* The trip travel share could not be loaded, so this figure is before travel. Reload to try again.");
+    expect(cost.getAttribute("title")).toBe("* The travel and shipping share could not be loaded, so this figure is before it. Reload to try again.");
     expect(screen.getByText("$20 · 33.3%*")).toBeTruthy();
   });
 });

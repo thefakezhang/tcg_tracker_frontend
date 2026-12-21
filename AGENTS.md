@@ -729,6 +729,13 @@ The mutation sends both the displayed ledger balance and observed count so the b
 - Costs are never estimated: a cost in another currency needs the rate it was paid at, and the form never fills that rate in. Shipment costs are `trip_expenses` rows with `shipment_id`, which both Expenses views leave out.
 - A draft is never sent to a shipment RPC (the backend refuses it): the page offers "Finalize first". A delete the shipment guard refuses (SQLSTATE 23503) and the location conflicts are shown in words. See `docs/shipments.md`.
 
+### Travel and shipping in the cost of the cards (backend 000731)
+
+- A trip's travel and a shipment's costs are booked into the cards' cost once their pool freezes: closing the trip (`close_trip`, which refuses while a Japan lot is a draft), or a shipment's **Costs complete**. Until then they are expenses and every loaded figure is a provisional estimate.
+- `overhead-pool.ts` reads `overhead_pool_status_v` and `overhead_freezes` and calls `freeze_overhead_pool`; `OverheadPoolPanel` shows a trip's or shipment's pool on the P&L tab and in the shipment detail. Both treat a missing view or function as "no pool", so the pages work before the migration.
+- Closing a trip never writes `status = 'closed'` itself (`trip-edit-writes.ts`): a refused close must leave the trip open.
+- Loaded costs read `overhead_alloc_usd` and `overhead_status`; a provisional share is marked "~" in the sales views and tagged "provisional" (`OverheadProvisionalTag`) on lot lines and in inventory economics. See `docs/overhead_capitalization.md`.
+
 ### Card Index link worklist (Needs IDs)
 
 - `CardLinksTab.tsx` is Card Index > Pokemon > **Needs IDs**: the cards no platform can price, because nothing points at them.

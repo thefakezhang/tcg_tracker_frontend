@@ -47,7 +47,8 @@ vi.mock("@/lib/supabase/client", () => ({
 
 beforeEach(() => {
   localStorage.clear();
-  transport.overhead = [{ game: "pokemon", sale_id: 11, trip_overhead_alloc_usd: "15.00" }];
+  // A booked (frozen) share: no provisional mark.
+  transport.overhead = [{ game: "pokemon", sale_id: 11, overhead_alloc_usd: "15.00", overhead_status: "frozen" }];
   transport.overheadFails = false;
 });
 
@@ -79,11 +80,18 @@ describe("All sales shows the fully loaded cost", () => {
     expect(screen.getByText("Total: $60 gross · $45 fully loaded cost · $5 margin")).toBeTruthy();
   });
 
+  it("marks a share that is still a provisional estimate", async () => {
+    transport.overhead = [{ game: "pokemon", sale_id: 11, overhead_alloc_usd: "15.00", overhead_status: "provisional" }];
+    await renderView();
+    const cost = await screen.findByText("$45~");
+    expect(cost.getAttribute("title")).toMatch(/provisional estimate/);
+  });
+
   it("falls back to the figures before travel, marked, when the travel share cannot be read", async () => {
     transport.overheadFails = true;
     await renderView();
     const cost = await screen.findByText("$30*");
-    expect(cost.getAttribute("title")).toBe("* The trip travel share could not be loaded, so this figure is before travel. Reload to try again.");
+    expect(cost.getAttribute("title")).toBe("* The travel and shipping share could not be loaded, so this figure is before it. Reload to try again.");
     expect(screen.getByText("$20 · 33.3%*")).toBeTruthy();
     expect(screen.getByText("Total: $60 gross · $30 cost · $20 margin, before travel (* the travel share could not be loaded)")).toBeTruthy();
   });

@@ -28,8 +28,9 @@ This page describes the screens that read and write it.
 
 - No estimated costs. A cost is what the receipt says; a cost in another currency needs the rate it was paid at, and the form never fills that rate in (today's market rate is shown beside it for reference only).
 - No tracking-number lookups.
-- No partner money (backend #3342), no channel reporting (#3343) and no capitalized shipment costs (#3353).
-- No shipment share in the loaded cost the lot and sales views show: they still add the trip's travel share only. The lot workspace now sums a line's rows in `trip_overhead_alloc_v`, which has one per trip since 000723 (a line bought on one trip and hand-carried home on another's shipment is in both pools). The shipment share is in `landed_overhead_alloc_v` and `sales_ledger_trip_overhead_v.shipment_overhead_alloc_usd`, for a later change.
+- No partner money (backend #3342) and no channel reporting (#3343).
+  Shipment costs are capitalized since backend 000731 (#3353): **Costs complete** in the shipment detail freezes them into the carried cards' cost; see [overhead_capitalization.md](overhead_capitalization.md).
+- The loaded cost the lot and sales views show includes the shipment share since #3353: the lot workspace reads `landed_overhead_alloc_v` (one row per line, summed over every pool it is in) and the sales views read `sales_ledger_trip_overhead_v.overhead_alloc_usd`, each with its `overhead_status`.
 - No inventory location filter or home-only listing quantity on the Inventory page yet; the Lots page carries the location filter.
 - No new routes: both pages are views in the existing registry (`views.tsx`), like every other top-level view.
 

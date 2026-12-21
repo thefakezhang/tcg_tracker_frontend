@@ -10,7 +10,9 @@ import { useSupabaseQuery, QueryError } from "./use-query";
 import ReceiptsDialog from "./Receipts";
 import { useSaleEditDialogs, type EditableSale } from "./SaleEditDialogs";
 import { bulkSaleLabel, type BulkSaleDetails } from "./trip/bulk-sale-model";
-import { fetchSaleTripOverhead, shownFigures, sumTravel, travelOf, type ShownFigures } from "./sale-trip-overhead";
+import {
+  fetchSaleTripOverhead, figureMark, shownFigures, sumTravel, travelOf, travelProvisional, type ShownFigures,
+} from "./sale-trip-overhead";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -40,7 +42,8 @@ interface Sale extends EditableSale {
   margin_usd: number;
   sale_group: number | null;
   bulk: BulkSaleDetails | null; // count and platform of a bulk row
-  travel_usd: number | null; // trip travel share; null when it could not be read
+  travel_usd: number | null; // trip travel and shipment share; null when it could not be read
+  travel_provisional: boolean; // that share is a live estimate (its pool has not frozen)
 }
 
 type LedgerRow = {
@@ -84,6 +87,7 @@ async function fetchGlobalSales(limit: number): Promise<{ sales: Sale[]; truncat
       sale_group: r.sale_group, lot_status: r.lot_status,
       bulk: r.kind === "bulk" ? bulkDetails.get(r.sale_id) ?? { sale_id: r.sale_id, card_count: null, platform_label: null } : null,
       travel_usd: travelOf(overhead, r.game, r.sale_id),
+      travel_provisional: travelProvisional(overhead, r.game, r.sale_id),
     } satisfies Sale));
   return { sales, truncated: rows.length >= limit };
 }
@@ -111,7 +115,7 @@ export default function SalesView() {
   // Collapse lot sales (shared sale_group) into one event row.
   type Event = {
     gid: string; items: Sale[]; game: string; sale_group: number | null; leg: "import" | "export"; sold_at: string;
-    qty: number; gross: number; cogs: number; margin: number; travel: number | null;
+    qty: number; gross: number; cogs: number; margin: number; travel: number | null; provisional: boolean;
   };
   const events = useMemo<Event[]>(() => {
     const q = search.trim().toLowerCase();
@@ -130,6 +134,7 @@ export default function SalesView() {
       cogs: items.reduce((a, i) => a + Number(i.cogs_usd), 0),
       margin: items.reduce((a, i) => a + Number(i.margin_usd), 0),
       travel: sumTravel(items.map((i) => i.travel_usd)),
+      provisional: items.some((i) => i.travel_provisional),
     }));
   }, [sales, leg, search]);
 
@@ -137,25 +142,28 @@ export default function SalesView() {
     const gross = events.reduce((a, e) => a + e.gross, 0);
     const margin = events.reduce((a, e) => a + e.margin, 0);
     const cogs = events.reduce((a, e) => a + e.cogs, 0);
-    return { gross, shown: shownFigures({ gross, cogs, margin }, sumTravel(events.map((e) => e.travel))) };
+    return { gross, shown: shownFigures({ gross, cogs, margin }, sumTravel(events.map((e) => e.travel)), events.some((e) => e.provisional)) };
   }, [events]);
 
-  // Landed cost (COGS plus the travel share) and the margin after it. A
-  // figure the travel read failed for is the one before travel, with a "*"
-  // and a title saying so, never a blank and never passed off as landed.
-  const mark = (f: ShownFigures) => (f.travelKnown ? "" : "*");
+  // Landed cost (COGS plus the travel and shipment share) and the margin after
+  // it. A figure the overhead read failed for is the one before overhead, with
+  // a "*" and a title saying so, never a blank and never passed off as landed;
+  // a share that is still a provisional estimate carries a "~".
+  const mark = figureMark;
+  const hint = (f: ShownFigures, known: "trips.loadedCostHint" | "trips.saleMarginHint") =>
+    (!f.travelKnown ? t("trips.saleTravelUnknown") : f.provisional ? `${t(known)} ${t("trips.overheadProvisionalHint")}` : t(known));
   const costCell = (f: ShownFigures) => (
-    <TableCell title={f.travelKnown ? t("trips.loadedCostHint") : t("trips.saleTravelUnknown")}>{formatUsdWhole(f.cost)}{mark(f)}</TableCell>
+    <TableCell title={hint(f, "trips.loadedCostHint")}>{formatUsdWhole(f.cost)}{mark(f)}</TableCell>
   );
   const marginCell = (f: ShownFigures) => (
     <TableCell className={`whitespace-nowrap ${f.margin < 0 ? "text-destructive" : ""}`}
-      title={f.travelKnown ? t("trips.saleMarginHint") : t("trips.saleTravelUnknown")}>
+      title={hint(f, "trips.saleMarginHint")}>
       {formatUsdWhole(f.margin)} · {f.marginPct}%{mark(f)}
     </TableCell>
   );
-  const eventShown = (e: Event) => shownFigures({ gross: e.gross, cogs: e.cogs, margin: e.margin }, e.travel);
+  const eventShown = (e: Event) => shownFigures({ gross: e.gross, cogs: e.cogs, margin: e.margin }, e.travel, e.provisional);
   const saleShown = (s: Sale) => shownFigures(
-    { gross: Number(s.gross_usd), cogs: Number(s.cogs_usd), margin: Number(s.margin_usd) }, s.travel_usd);
+    { gross: Number(s.gross_usd), cogs: Number(s.cogs_usd), margin: Number(s.margin_usd) }, s.travel_usd, s.travel_provisional);
 
   return (
     <div className="space-y-4 p-4">

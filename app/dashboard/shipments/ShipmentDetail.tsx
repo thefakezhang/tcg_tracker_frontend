@@ -27,6 +27,7 @@ import {
 import ShipmentStatusBadge from "./ShipmentStatusBadge";
 import ShipmentDetailsDialog from "./ShipmentDetailsDialog";
 import ShipmentCosts from "./ShipmentCosts";
+import OverheadPoolPanel from "../OverheadPoolPanel";
 import AddLotsDialog from "./AddLotsDialog";
 
 interface Item { shipment_item_id: number; game: string; line_id: number; quantity: number }
@@ -334,6 +335,9 @@ export default function ShipmentDetail({ shipment, onChanged }: { shipment: Ship
       </div>
 
       <ShipmentCosts shipment={shipment} onChanged={onChanged} />
+      {/* Costs complete freezes the costs into the carried cards (backend
+          000731); renders nothing before the migration. */}
+      <OverheadPoolPanel pool={{ kind: "shipment", shipmentId: shipment.shipment_id }} version={`${shipment.status}:${shipment.cost_count}:${shipment.cost_usd}:${shipment.unit_count}`} onChanged={onChanged} />
 
       <ShipmentDetailsDialog open={editOpen} onOpenChange={setEditOpen} shipment={shipment} onSaved={() => onChanged()} />
       {editable && (

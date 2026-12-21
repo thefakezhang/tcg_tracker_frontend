@@ -25,13 +25,13 @@ describe("FullyLoadedCostLabel", () => {
     const label = renderLabel();
 
     expect(label.getAttribute("aria-label")).toBe(
-      "Fully loaded cost. Landed cost plus an allocated share of all expenses attached to the trip, including airfare, lodging, food, and other trip expenses.",
+      "Fully loaded cost. Landed cost plus an allocated share of the trip's expenses (airfare, lodging, food and other trip expenses) and of the costs of the shipments that carried the card.",
     );
 
     fireEvent.focus(label);
     await waitFor(() => {
       expect(screen.getByRole("tooltip").textContent).toContain(
-        "Landed cost plus an allocated share of all expenses attached to the trip",
+        "Landed cost plus an allocated share of the trip's expenses",
       );
     });
   });
@@ -45,7 +45,7 @@ describe("FullyLoadedCostLabel", () => {
     fireEvent.click(label);
     await waitFor(() => {
       expect(screen.getByRole("tooltip").textContent).toContain(
-        "airfare, lodging, food, and other trip expenses",
+        "of the costs of the shipments that carried the card",
       );
     });
   });

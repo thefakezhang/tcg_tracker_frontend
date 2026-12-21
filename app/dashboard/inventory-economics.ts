@@ -38,6 +38,12 @@ export interface InventoryEconomicsRow {
   direct_purchase_cost_usd: number;
   acquisition_cost_alloc_usd: number;
   landed_cost_usd: number;
+  // Travel and shipment share inside landed_cost_usd (backend 000723, 000731):
+  // a live estimate while overhead_status is 'provisional', the frozen
+  // allocation once the pool froze; null status means the line is in no pool.
+  trip_overhead_alloc_usd?: number | null;
+  shipment_overhead_alloc_usd?: number | null;
+  overhead_status?: string | null;
   on_hand_cost_usd: number;
   gross_usd: number;
   sale_expenses_usd: number;
@@ -84,4 +90,14 @@ export function inventoryEconomicsTotals(
       realizedProfitUsd: 0,
     },
   );
+}
+
+/** The travel and shipment share inside a line's landed cost (0 when none). */
+export function overheadShareOf(row: Pick<InventoryEconomicsRow, "trip_overhead_alloc_usd" | "shipment_overhead_alloc_usd">): number {
+  return Math.round((Number(row.trip_overhead_alloc_usd ?? 0) + Number(row.shipment_overhead_alloc_usd ?? 0)) * 100) / 100;
+}
+
+/** Whether that share is still a provisional estimate rather than booked. */
+export function overheadIsProvisional(row: Pick<InventoryEconomicsRow, "trip_overhead_alloc_usd" | "shipment_overhead_alloc_usd" | "overhead_status">): boolean {
+  return overheadShareOf(row) !== 0 && row.overhead_status !== "frozen";
 }

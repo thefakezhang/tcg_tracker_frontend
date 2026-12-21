@@ -39,7 +39,9 @@ import { useSaleEditDialogs } from "../SaleEditDialogs";
 import TcgplayerImportDialog, { type TcgImportEntry } from "./TcgplayerImportDialog";
 import BulkSaleDialog from "./BulkSaleDialog";
 import { bulkSaleLabel, type BulkSaleDetails } from "./bulk-sale-model";
-import { fetchAllSaleTripOverhead, shownFigures, sumTravel, travelOf, type ShownFigures } from "../sale-trip-overhead";
+import {
+  fetchAllSaleTripOverhead, figureMark, shownFigures, sumTravel, travelOf, travelProvisional, type ShownFigures,
+} from "../sale-trip-overhead";
 import { type MatchableHolding } from "./tcgplayer-collection-match";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
@@ -89,9 +91,12 @@ interface SaleRow {
   gross_usd: number;
   cogs_usd: number;
   margin_usd: number;
-  // The sale's share of its trip's travel (backend 000710): 0 when it drew
-  // nothing from a trip's JP lots, null when the read failed.
+  // The sale's share of its trip's travel and its shipments' costs (backend
+  // 000710, 000723, 000731): 0 when it drew nothing from a trip's JP lots or a
+  // shipment, null when the read failed.
   travel_usd: number | null;
+  // That share is a live estimate: a pool it drew from has not frozen yet.
+  travel_provisional: boolean;
   // What the history shows: landed cost and the margin after it, or the
   // figures before travel, flagged, when the travel read failed.
   shown: ShownFigures;
@@ -324,6 +329,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
       .filter((r) => !r.is_reverted)
       .map((r) => {
         const travel = travelOf(overhead, r.game, r.sale_id);
+        const provisional = travelProvisional(overhead, r.game, r.sale_id);
         return {
         key: `${r.game}-${r.sale_id}`, kind: r.kind, game: r.game, sale_id: r.sale_id,
         card_id: r.card_id, product_id: r.product_id, condition_id: r.condition_id, psa_grade: r.psa_grade,
@@ -338,7 +344,8 @@ export default function SalesTab({ tripId }: { tripId: number }) {
         lot_status: r.lot_status,
         bulk: r.kind === "bulk" ? bulkDetails.get(r.sale_id) ?? { sale_id: r.sale_id, card_count: null, platform_label: null } : null,
         travel_usd: travel,
-        shown: shownFigures({ gross: Number(r.gross_usd), cogs: Number(r.cogs_usd), margin: Number(r.margin_usd) }, travel),
+        travel_provisional: provisional,
+        shown: shownFigures({ gross: Number(r.gross_usd), cogs: Number(r.cogs_usd), margin: Number(r.margin_usd) }, travel, provisional),
       };
       });
     live.sort((a, b) => (a.sold_at < b.sold_at ? 1 : -1));
@@ -656,13 +663,15 @@ export default function SalesTab({ tripId }: { tripId: number }) {
       </button>
     </TableHead>
   );
-  // Landed cost and the margin after it. A figure the travel read failed for
-  // is the one before travel and carries a "*" and a title saying so.
-  const mark = (f: ShownFigures) => (f.travelKnown ? "" : "*");
+  // Landed cost and the margin after it. A figure the overhead read failed for
+  // is the one before overhead and carries a "*" and a title saying so; a share
+  // that is still a provisional estimate carries a "~".
+  const mark = figureMark;
   const costText = (f: ShownFigures, fmt: (n: number) => string = formatUsd) => `${fmt(f.cost)}${mark(f)}`;
   const marginText = (f: ShownFigures, fmt: (n: number) => string = formatUsd) => `${fmt(f.margin)} · ${f.marginPct}%${mark(f)}`;
-  const costTitle = (f: ShownFigures) => (f.travelKnown ? t("trips.loadedCostHint") : t("trips.saleTravelUnknown"));
-  const marginTitle = (f: ShownFigures) => (f.travelKnown ? t("trips.saleMarginHint") : t("trips.saleTravelUnknown"));
+  const provisionalNote = (f: ShownFigures) => (f.provisional ? ` ${t("trips.overheadProvisionalHint")}` : "");
+  const costTitle = (f: ShownFigures) => (f.travelKnown ? `${t("trips.loadedCostHint")}${provisionalNote(f)}` : t("trips.saleTravelUnknown"));
+  const marginTitle = (f: ShownFigures) => (f.travelKnown ? `${t("trips.saleMarginHint")}${provisionalNote(f)}` : t("trips.saleTravelUnknown"));
   const negative = (f: ShownFigures) => (f.margin < 0 ? "text-destructive" : "");
   // A bulk row has no card to name; it reads "Bulk · 251 cards · <platform>".
   const namedSales = useMemo(() => sales.map((s) => (s.kind === "bulk"
@@ -716,7 +725,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
         gid, items, game: items[0].game, sale_group: items[0].sale_group, sold_at: items[0].sold_at,
         qty: items.reduce((a, i) => a + i.quantity, 0),
         gross,
-        shown: shownFigures({ gross, cogs, margin }, sumTravel(items.map((i) => i.travel_usd))),
+        shown: shownFigures({ gross, cogs, margin }, sumTravel(items.map((i) => i.travel_usd)), items.some((i) => i.travel_provisional)),
         reverted: items.every((i) => i.reverted),
         isLot: items.length > 1,
         customer_id: items[0].customer_id,

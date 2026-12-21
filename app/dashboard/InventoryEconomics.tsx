@@ -25,8 +25,11 @@ import {
 } from "@/components/ui/table";
 import {
   inventoryEconomicsTotals,
+  overheadIsProvisional,
+  overheadShareOf,
   type InventoryEconomicsRow,
 } from "./inventory-economics";
+import OverheadProvisionalTag from "./OverheadProvisionalTag";
 
 const STATUS_FILTERS = ["all", "unsold", "partial", "sold"] as const;
 type StatusFilter = (typeof STATUS_FILTERS)[number];
@@ -69,7 +72,7 @@ export default function InventoryEconomics({
     let query = supabase
       .from("inventory_economics_v")
       .select(
-        "line_key, lot_line_id, lot_id, trip_id, trip_name, leg, acquired_at, finalized_at, game, item_type, card_id, product_id, condition_id, psa_grade, sealed_condition, variant_edition, name, english_name, set_code, card_number, image_url, quantity, qty_remaining, qty_sold, lifecycle_status, direct_purchase_cost_usd, acquisition_cost_alloc_usd, landed_cost_usd, on_hand_cost_usd, gross_usd, sale_expenses_usd, net_proceeds_usd, cogs_usd, profit_usd, allocation_snapshot, finalization_snapshot, sale_activity",
+        "line_key, lot_line_id, lot_id, trip_id, trip_name, leg, acquired_at, finalized_at, game, item_type, card_id, product_id, condition_id, psa_grade, sealed_condition, variant_edition, name, english_name, set_code, card_number, image_url, quantity, qty_remaining, qty_sold, lifecycle_status, direct_purchase_cost_usd, acquisition_cost_alloc_usd, landed_cost_usd, trip_overhead_alloc_usd, shipment_overhead_alloc_usd, overhead_status, on_hand_cost_usd, gross_usd, sale_expenses_usd, net_proceeds_usd, cogs_usd, profit_usd, allocation_snapshot, finalization_snapshot, sale_activity",
       )
       .order("acquired_at", { ascending: false })
       .order("line_key")
@@ -226,6 +229,7 @@ export default function InventoryEconomics({
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {money(row.landed_cost_usd)}
+                  {overheadIsProvisional(row) && <OverheadProvisionalTag />}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {money(row.net_proceeds_usd)}
@@ -352,6 +356,16 @@ export default function InventoryEconomics({
                       <span className="tabular-nums">
                         {money(selected.acquisition_cost_alloc_usd)}
                       </span>
+                      {overheadShareOf(selected) !== 0 && (
+                        <>
+                          <span aria-hidden="true">+</span>
+                          <span>
+                            {t("inventoryEconomics.overhead")}
+                            {overheadIsProvisional(selected) && <OverheadProvisionalTag />}
+                          </span>
+                          <span className="tabular-nums">{money(overheadShareOf(selected))}</span>
+                        </>
+                      )}
                       <span aria-hidden="true">=</span>
                       <span className="font-semibold">
                         {t("inventoryEconomics.landed")}

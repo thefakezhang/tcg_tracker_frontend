@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useTranslation } from "@/lib/i18n";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import OverheadPoolPanel from "../OverheadPoolPanel";
 
 interface Pnl {
   import_lot_cost_usd: number;
@@ -76,6 +77,10 @@ export default function PnlTab({ tripId }: { tripId: number }) {
           <p className="mt-2 text-xs text-muted-foreground">{t("trips.capitalHint")}</p>
         )}
       </div>
+      {/* Where the trip's travel sits in the books (backend 000731): realized
+          net subtracts only the travel that has reached the P&L once the trip
+          froze. Renders nothing before the migration. */}
+      <OverheadPoolPanel pool={{ kind: "trip", tripId }} onChanged={fetchPnl} />
     </div>
   );
 }

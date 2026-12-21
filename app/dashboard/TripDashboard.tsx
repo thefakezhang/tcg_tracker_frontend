@@ -20,6 +20,7 @@ import { useTranslation, type TranslationKey } from "@/lib/i18n";
 import { useSaving } from "@/lib/use-saving";
 import { formatMutationError } from "@/lib/mutation-error";
 import { useTrips } from "./TripContext";
+import { tripEditWrites } from "./trip-edit-writes";
 import { readUrlParam, writeUrlParam } from "./UrlStateSync";
 import ImportTab from "./trip/ImportTab";
 import SalesTab from "./trip/SalesTab";
@@ -173,17 +174,19 @@ export default function TripDashboard({ tripId }: { tripId: number }) {
             <Button variant="outline" disabled={saving} onClick={() => setEditOpen(false)}>{t("trips.cancel")}</Button>
             <Button disabled={!name.trim() || saving} onClick={async () => {
               const ok = await save(async () => {
-                await updateTrip(tripId, {
+                // Closing goes through close_trip alone, which also freezes the
+                // trip's travel and refuses while a Japan lot is a draft; see
+                // trip-edit-writes.ts.
+                const { update, close } = tripEditWrites(trip?.status, {
                   name: name.trim(),
                   started_at: startedAt || null,
                   ended_at: endedAt || null,
                   status,
                 });
+                await updateTrip(tripId, update);
                 // Closing here retires the trip's watchlist too, so the status
                 // dropdown and the Watchlist tab's Finish button behave the same.
-                if (status === "closed" && trip?.status !== "closed") {
-                  await closeTrip(tripId);
-                }
+                if (close) await closeTrip(tripId);
               });
               if (ok) setEditOpen(false);
             }}>{saving ? <Loader2 className="size-4 animate-spin" /> : t("trips.saveChanges")}</Button>

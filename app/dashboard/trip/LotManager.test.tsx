@@ -553,22 +553,32 @@ describe("The Lots page's single lot", () => {
   });
 });
 
-// Since backend 000723 trip_overhead_alloc_v has a row per line and trip: a
-// line bought on one trip and hand-carried home on another's shipment is in
-// both pools. Its share is their sum, on top of its landed cost once.
-describe("A line in two trips' overhead pools", () => {
-  it("adds both shares to its landed cost", async () => {
-    route((url) => (url.pathname.endsWith("/trip_overhead_alloc_v")
-      ? Promise.resolve(response(Number(url.searchParams.get("offset") ?? 0) > 0 ? [] : [
-        { game: "pokemon", line_id: 100, trip_id: 7, overhead_alloc_usd: 1.25 },
-        { game: "pokemon", line_id: 100, trip_id: 8, overhead_alloc_usd: 2.5 },
-      ]))
-      : undefined));
+// landed_overhead_alloc_v (backend 000723, 000731) has one row per line, its
+// share already summed over every pool the line is in, and says whether that
+// share is still a provisional estimate or was frozen into the books.
+describe("A line's overhead share", () => {
+  const overheadRoute = (status: string) => route((url) => (url.pathname.endsWith("/landed_overhead_alloc_v")
+    ? Promise.resolve(response(Number(url.searchParams.get("offset") ?? 0) > 0 ? [] : [
+      { game: "pokemon", line_id: 100, overhead_alloc_usd: 3.75, overhead_status: status },
+    ]))
+    : undefined));
+
+  it("adds the share to its landed cost once and labels a live estimate provisional", async () => {
+    overheadRoute("provisional");
     mount();
     const row = (await screen.findByText(/Card A/)).closest("tr")!;
-    // $20.00 landed + $1.25 + $2.50.
+    // $20.00 landed + $3.75.
     await waitFor(() => expect(row.textContent).toContain("$23.75"));
-    const read = new URL(call("/trip_overhead_alloc_v", "GET")![0]);
-    expect(read.searchParams.get("order")).toBe("game.asc,line_id.asc,trip_id.asc");
+    expect(row.textContent).toContain("provisional");
+    const read = new URL(call("/landed_overhead_alloc_v", "GET")![0]);
+    expect(read.searchParams.get("order")).toBe("game.asc,line_id.asc");
+  });
+
+  it("drops the label once the pool froze", async () => {
+    overheadRoute("frozen");
+    mount();
+    const row = (await screen.findByText(/Card A/)).closest("tr")!;
+    await waitFor(() => expect(row.textContent).toContain("$23.75"));
+    expect(row.textContent).not.toContain("provisional");
   });
 });

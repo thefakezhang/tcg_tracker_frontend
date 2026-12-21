@@ -52,6 +52,7 @@ import {
 } from "../theoretical-roi";
 import TheoreticalRoiSummary from "../TheoreticalRoiSummary";
 import FullyLoadedCostLabel from "./FullyLoadedCostLabel";
+import OverheadProvisionalTag from "../OverheadProvisionalTag";
 import ConsignmentControl from "./ConsignmentControl";
 import { type InventoryEconomicsRow } from "../inventory-economics";
 import { useTrips } from "../TripContext";
@@ -156,10 +157,12 @@ interface LotLine {
   // FIFO copies still on hand for this line; null on a draft (un-finalized) lot.
   qty_remaining?: number | null;
   // Fully-loaded landed cost: this line's landed cost plus its share of the
-  // trip's overhead (flights/lodging/food), spread by value across the trip's
-  // JP items. Present only for finalized JP lines; see trip_overhead_alloc_v.
+  // trip's travel and the costs of the shipments that carried it. Present only
+  // for finalized lines in a trip or shipment pool; see landed_overhead_alloc_v.
   overheadAllocUsd?: number;
   loadedCostUsd?: number;
+  // The share is a live estimate: a pool it is in has not frozen its costs.
+  overheadProvisional?: boolean;
   regionalName: string;
   englishName: string | null;
   setCode: string;
@@ -530,23 +533,19 @@ export default function LotManager(props: LotManagerProps) {
         out.push(mapSealedLotLine(r, SEALED_TABLE, p));
       }
     }
-    // Fully-loaded landed cost: attach each line's share of the trip's overhead
-    // (flights/lodging/food, spread by value across the trip's JP items). The
-    // view only returns finalized JP lines, so non-JP or draft lots get nothing
-    // and the loaded figure simply doesn't render. Keyed by (game, line_id)
-    // because line_id is only unique within its own table.
-    // Since backend 000723 the view has one row per line AND trip: a line
-    // bought on one trip and hand-carried home on another trip's shipment is
-    // in both pools. Its share is the sum of its rows (landed_overhead_alloc_v
-    // sums them the same way), and its loaded cost is its landed cost plus
-    // that sum, never the sum of the rows' loaded costs, which would count the
-    // landed cost twice.
-    const ovh = await selectAll<{ game: string; line_id: number; trip_id: number; overhead_alloc_usd: number }>(
+    // Fully-loaded landed cost: attach each line's share of its trip's travel
+    // and of the shipments that carried it. landed_overhead_alloc_v (backend
+    // 000723, 000731) has one row per line in any pool, already summed over
+    // pools, and gives the frozen allocation once a pool froze and the live
+    // estimate before (overhead_status). Lines in no pool (US buys, drafts)
+    // get nothing and the loaded figure simply doesn't render. Keyed by
+    // (game, line_id) because line_id is only unique within its own table.
+    const ovh = await selectAll<{ game: string; line_id: number; overhead_alloc_usd: number; overhead_status: string | null }>(
       () => lotQuery(signal, () => supabase
-        .from("trip_overhead_alloc_v")
-        .select("game, line_id, trip_id, overhead_alloc_usd")
+        .from("landed_overhead_alloc_v")
+        .select("game, line_id, overhead_alloc_usd, overhead_status")
         .eq("lot_id", lotId)),
-      ["game", "line_id", "trip_id"],
+      ["game", "line_id"],
     );
     if (ovh.length) {
       const tableToGame: Record<string, string> = {
@@ -554,16 +553,14 @@ export default function LotManager(props: LotManagerProps) {
         mtg_lot_lines: "mtg",
         pokemon_sealed_lot_lines: "pokemon_sealed",
       };
-      const ovhMap = new Map<string, number>();
-      for (const o of ovh) {
-        const key = `${o.game}:${o.line_id}`;
-        ovhMap.set(key, (ovhMap.get(key) ?? 0) + Number(o.overhead_alloc_usd));
-      }
+      const ovhMap = new Map(ovh.map((o) => [`${o.game}:${o.line_id}`, o]));
       for (const ln of out) {
-        const overhead = ovhMap.get(`${tableToGame[ln.table] ?? ln.table}:${ln.line_id}`);
-        if (overhead != null) {
+        const row = ovhMap.get(`${tableToGame[ln.table] ?? ln.table}:${ln.line_id}`);
+        if (row != null) {
+          const overhead = Number(row.overhead_alloc_usd);
           ln.overheadAllocUsd = Math.round(overhead * 100) / 100;
           ln.loadedCostUsd = Math.round((Number(ln.allocated_cost_usd) + overhead) * 100) / 100;
+          ln.overheadProvisional = row.overhead_status !== "frozen";
         }
       }
     }
@@ -676,6 +673,7 @@ export default function LotManager(props: LotManagerProps) {
   const lotOverheadUsd = lines.reduce((sum, l) => sum + Number(l.overheadAllocUsd ?? 0), 0);
   const lotLoadedUsd = landedLotUsd + lotOverheadUsd;
   const loadedPerUnitUsd = totalUnits > 0 && lotOverheadUsd > 0 ? lotLoadedUsd / totalUnits : null;
+  const lotOverheadProvisional = lines.some((l) => l.overheadProvisional && Number(l.overheadAllocUsd ?? 0) !== 0);
   // Theoretical ROI, same numbers at three grains. The per-line map is keyed by
   // (game, line_id) because line_id is only unique within its own table.
   const roiByLine = new Map(lotRoiLines.map((r) => [r.line_key, r]));
@@ -1231,6 +1229,7 @@ export default function LotManager(props: LotManagerProps) {
                     <FullyLoadedCostLabel /> {formatUsd(lotLoadedUsd)}
                     {" · "}
                     {formatUsd(loadedPerUnitUsd)} {t("trips.landedCostPerUnit")}
+                    {lotOverheadProvisional && <OverheadProvisionalTag />}
                   </>
                 )}
               </div>
@@ -1801,6 +1800,7 @@ export default function LotManager(props: LotManagerProps) {
                             {ln.quantity > 1 && (
                               <> · {formatUsd(Number(ln.loadedCostUsd) / ln.quantity)} {t("trips.landedCostPerUnit")}</>
                             )}
+                            {ln.overheadProvisional && <OverheadProvisionalTag />}
                           </div>
                         )}
                       </TableCell>
