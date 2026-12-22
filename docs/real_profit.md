@@ -23,16 +23,19 @@ Every figure here was already in the backend views (migrations 000710 and 000723
 
 | screen | purchase cost | overhead share | real profit or carries |
 |---|---|---|---|
-| trip Sales tab, All sales | per sale, per lot sale and in the total | per sale, per lot sale and in the total | per sale, with its share of gross; sortable on the trip tab |
-| lot lines (`LotManager`) | the line, per unit, and the lot total | the line, per unit, and the lot total | sold copies: real profit; unsold copies: what they carry |
+| trip Sales tab | per sale and per lot sale, in every layout; sortable | the same | per sale, with its share of gross; sortable |
+| All sales | per sale, per lot sale and in the total line | the same | the same, and in the total line |
+| lot lines (`LotManager`) | the line, per unit, and the lot total, in the table and on the phone cards | the same | sold copies: real profit; unsold copies: what they carry |
 | Inventory | each holding's copies on hand, and the total | the same | what the copies carry, and per copy |
 | Inventory economics | per line and in the summary; the cost bridge | per line and in the summary | per line, and in the realized bridge as net proceeds less the sold copies' purchase cost and overhead share |
-| card detail | per source lot and as an average | per source lot and as an average | what the copies on hand carry; after a sale from the card, its real profit |
-| trips overview | | each trip's travel still on its unsold cards | |
+| card detail | per source lot and as an average | per source lot and as an average | what the copies on hand carry; after a sale from the card, its real profit, with the sale's share read back from `sales_ledger_trip_overhead_v` by its `sale_id` |
+| trips overview | | each trip's travel still on its unsold cards, from `trip_overhead_alloc_v` by the trip whose pool it is in (a line hand-carried on another trip's shipment counts on that trip) | |
 
-Labels always name the stage, and never say a bare "profit".
-In the sale history a figure whose overhead share could not be read shows the share as `*` and the profit after purchase cost only, marked `*`, with a title saying so; it is never passed off as the real profit.
+Labels always name the stage, and never say a bare "profit"; compact layouts use short labels ("Purchase", "Overhead").
+Wherever an overhead share could not be read, the share shows `*` with a title saying so, and a profit beside it is the profit after purchase cost only, marked `*` and worded that way; it is never passed off as the real profit.
+That holds in the sale history and in the card detail, including the message after a sale from the card.
 On Inventory, a holding with no ROI lines to split it shows only what it carries.
+In Inventory economics a line with nothing sold and nothing on hand (written off) shows its real profit.
 
 ## Notes on the arithmetic
 
@@ -43,7 +46,8 @@ On Inventory, a holding with no ROI lines to split it shows only what it carries
 ## Verification
 
 - `sale-trip-overhead.test.ts`, `inventory-economics.test.ts`, `SalesView-real-profit.test.tsx`, `SalesTab-real-profit.test.tsx`, the lot line overhead test in `LotManager.test.tsx` and the card detail sale feedback in `CardDetailModal-loading.test.tsx`.
-- `npm run test:e2e:real-profit` renders the trips overview, All sales, Inventory economics and Inventory on `/e2e/real-profit` from invented fixture data and checks the three figures at phone and desktop width, in English and Japanese, with full-page screenshots.
+- `trip-travel.test.ts` books a hand-carried line's travel to the carrying trip, and a partner lot with no trip to the trip that carried it.
+- `npm run test:e2e:real-profit` renders the trips overview, All sales, Inventory economics, Inventory, the trip Sales tab, the lot lines and the card detail on `/e2e/real-profit` from invented fixture data and checks the three figures at phone and desktop width, in English and Japanese, with no page or console errors, no unserved reads, no horizontal page overflow and full-page screenshots.
 
 ## Goals
 

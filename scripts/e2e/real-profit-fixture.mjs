@@ -1,6 +1,7 @@
 // Browser evidence for purchase cost, overhead share and real profit (backend
 // #3464, docs/real_profit.md) on the trips overview, All sales, Inventory
-// economics and Inventory. Serves their PostgREST reads from
+// economics, Inventory, the trip Sales tab, the lot lines and the card detail.
+// Serves their PostgREST reads from
 // app/e2e/real-profit/fixture-data.json, whose trips, cards and amounts are all
 // made up, and checks the rendered page at phone and desktop width, in English
 // and Japanese, saving full-page screenshots.
@@ -22,20 +23,24 @@ const fixture = JSON.parse(readFileSync(new URL("../../app/e2e/real-profit/fixtu
 
 const TEXT = {
   en: {
+    openCard: "Open Fixture Card One",
     travelUnsold: "Travel on unsold cards",
     purchase: "Purchase cost",
     overhead: "Overhead share",
     profit: "Real profit",
     carries: "Carries",
     profitOrCarries: "Real profit / carries",
+    writtenOff: "Written off",
   },
   ja: {
+    openCard: "Open Fixture Card One",
     travelUnsold: "未販売カードの旅費",
     purchase: "仕入原価",
     overhead: "経費配賦",
     profit: "実質利益",
     carries: "保有原価",
     profitOrCarries: "実質利益 / 保有原価",
+    writtenOff: "除却済み",
   },
 };
 
@@ -48,6 +53,9 @@ const cors = {
   "access-control-allow-headers": "authorization, apikey, content-type, prefer, range, accept, accept-profile, x-client-info",
 };
 
+// Relations a screen read that the fixture does not serve, for the evidence.
+const unserved = new Set();
+
 async function serve(route) {
   const request = route.request();
   if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
@@ -55,14 +63,21 @@ async function serve(route) {
   const relation = url.pathname.split("/").pop();
   const headers = { ...cors, "content-type": "application/json" };
   if (!(relation in fixture)) {
+    unserved.add(relation);
     return route.fulfill({ status: 404, headers, body: JSON.stringify({ code: "PGRST205", message: `no fixture for ${relation}` }) });
   }
   const rows = fixture[relation];
   const wantsObject = (request.headers()["accept"] ?? "").includes("vnd.pgrst.object");
   // Paged reads ask again from an offset until a page comes back empty.
   const offset = Number(url.searchParams.get("offset") ?? 0);
-  const list = Array.isArray(rows) ? rows : [rows];
-  const body = wantsObject ? list[0] : (offset > 0 ? [] : list);
+  let list = Array.isArray(rows) ? rows : [rows];
+  // Honour equality filters (lot_id=eq.5, card_id=eq.101, game=eq.pokemon) on
+  // the columns a row carries, so one screen's read does not get another's rows.
+  for (const [column, value] of url.searchParams) {
+    if (!value.startsWith("eq.")) continue;
+    list = list.filter((row) => !(column in row) || String(row[column]) === value.slice(3));
+  }
+  const body = wantsObject ? (list[0] ?? null) : (offset > 0 ? [] : list);
   return route.fulfill({ status: 200, headers, body: JSON.stringify(body) });
 }
 
@@ -89,6 +104,10 @@ try {
       const page = await context.newPage();
       const errors = [];
       page.on("pageerror", (error) => errors.push(String(error)));
+      // Every relation the screens read is served, so a console error is a
+      // real one.
+      const consoleErrors = [];
+      page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text().slice(0, 300)); });
       await page.goto(`${appUrl}/e2e/real-profit`, { waitUntil: "networkidle" });
 
       // Trips overview: each trip's travel still on its unsold cards ($5 + $6).
@@ -115,6 +134,10 @@ try {
         assert(economicsText.includes(figure), `${stage}: economics lacks ${figure}`);
       }
       assert(economicsText.includes(text.carries), `${stage}: economics does not say what unsold copies carry`);
+      // A written-off line (nothing sold, nothing on hand) still shows its real
+      // profit and a status in words.
+      assert(economicsText.includes(text.writtenOff), `${stage}: a written-off line has no status in words`);
+      assert(economicsText.includes(`${text.profit} $0.00`), `${stage}: a written-off line shows no real profit`);
 
       // Inventory: each holding's purchase cost, overhead share and what it carries.
       const inventory = page.getByTestId("fixture-inventory");
@@ -124,23 +147,63 @@ try {
         assert(inventoryText.includes(figure), `${stage}: inventory totals lack ${figure}`);
       }
 
+      // The trip Sales tab: the same sale, each figure naming its stage.
+      const tripSales = page.getByTestId("fixture-trip-sales");
+      await tripSales.locator(`text=${text.profit} $5 · 8.3% >> visible=true`).first().waitFor();
+      const tripSalesText = await tripSales.innerText();
+      for (const figure of [`${text.purchase} $30`, `${text.overhead} $15`]) {
+        assert(tripSalesText.includes(figure), `${stage}: trip Sales tab lacks "${figure}"`);
+      }
+
+      // Lot lines: open the lot; the sold line shows its real profit and what
+      // its unsold copies carry, the unsold line its overhead share and what it
+      // carries, never one summed figure.
+      const lots = page.getByTestId("fixture-lots");
+      await lots.getByRole("button", { name: /^Fixture shop/ }).first().click();
+      await lots.locator(`text=${text.overhead} $12.00 >> visible=true`).first().waitFor();
+      const lotText = await lots.innerText();
+      for (const figure of [`${text.overhead} $6.00`, `${text.carries} $26.00`, text.profit]) {
+        assert(lotText.includes(figure), `${stage}: lot lines lack "${figure}"`);
+      }
+      assert(!lotText.includes("$52.00 "), `${stage}: a lot line sums purchase cost and overhead`);
+
       const overflow = await page.evaluate(() => ({
         inner: window.innerWidth,
         doc: document.documentElement.scrollWidth,
       }));
+      assert(overflow.doc <= overflow.inner + 1, `${stage}: horizontal page overflow ${JSON.stringify(overflow)}`);
+      for (const [id, section] of [["trip-sales", tripSales], ["lots", lots]]) {
+        await section.screenshot({ path: `${artifactRoot}/${viewport.name}-${language}-${id}.png` });
+      }
+
+      // Card detail: per source lot, purchase cost and overhead share per copy,
+      // and what the copies on hand carry.
+      await page.getByRole("button", { name: text.openCard }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.locator(`text=${text.purchase} $10.00/ea >> visible=true`).first().waitFor();
+      const dialogText = await dialog.innerText();
+      for (const figure of [`${text.overhead} $3.00/ea`, "$26.00"]) {
+        assert(dialogText.includes(figure), `${stage}: card detail lacks "${figure}"`);
+      }
+      await dialog.screenshot({ path: `${artifactRoot}/${viewport.name}-${language}-card-detail.png` });
+      await page.keyboard.press("Escape");
+
       assert(errors.length === 0, `${stage}: page errors ${errors.join("; ")}`);
+      assert(consoleErrors.length === 0, `${stage}: console errors ${consoleErrors.join("; ")}`);
+      assert(unserved.size === 0, `${stage}: reads the fixture does not serve: ${[...unserved].join(", ")}`);
       assert(external === 0, `${stage}: ${external} requests left the machine`);
       const screenshot = `${viewport.name}-${language}.png`;
       await page.screenshot({ path: `${artifactRoot}/${screenshot}`, fullPage: true });
       for (const [id, section] of [["overview", overview], ["sales", sales], ["economics", economics], ["inventory", inventory]]) {
         await section.screenshot({ path: `${artifactRoot}/${viewport.name}-${language}-${id}.png` });
       }
-      evidence.push({ stage, screenshot, overflow });
+      evidence.push({ stage, screenshot, overflow, consoleErrors });
       await context.close();
     }
   }
 } finally {
   await browser.close();
 }
+evidence.push({ unserved: [...unserved].sort() });
 writeFileSync(`${artifactRoot}/evidence.json`, JSON.stringify(evidence, null, 2));
 console.log(JSON.stringify(evidence, null, 2));

@@ -669,7 +669,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
     (f.overheadShare === null ? "*" : fmt(f.overheadShare));
   const marginText = (f: SaleFigures, fmt: (n: number) => string = formatUsd) => `${fmt(f.realProfit)} · ${f.realProfitPct}%${mark(f)}`;
   const costTitle = () => t("figures.purchaseCostHint");
-  const overheadTitle = (f: SaleFigures) => (f.overheadKnown ? t("figures.overheadShareHint") : t("figures.overheadUnknown"));
+  const overheadTitle = (f: SaleFigures) => (f.overheadKnown ? t("figures.overheadShareHint") : t("figures.overheadShareUnknown"));
   const marginTitle = (f: SaleFigures) => (f.overheadKnown ? t("figures.realProfitHint") : t("figures.overheadUnknown"));
   const negative = (f: SaleFigures) => (f.realProfit < 0 ? "text-destructive" : "");
   // One labelled line for the cards: each figure names its stage.
@@ -1188,14 +1188,16 @@ export default function SalesTab({ tripId }: { tripId: number }) {
               {ev.isLot && (
                 <div className="max-h-28 space-y-0.5 overflow-auto border-t px-2 py-1">
                   {ev.items.map((s) => (
-                    <div key={s.key} className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="truncate text-muted-foreground">{s.name} ×{s.quantity}</span>
-                      <span className="flex shrink-0 items-center gap-2 tabular-nums">
-                        <span>{formatUsd(s.gross_usd)}</span>
-                        <span className="text-muted-foreground" title={costTitle()}>{costText(s.shown)}</span>
-                        <span className="text-muted-foreground" title={overheadTitle(s.shown)}>{overheadText(s.shown)}</span>
-                        <span className={negative(s.shown)} title={marginTitle(s.shown)}>{formatUsd(s.shown.realProfit)}{mark(s.shown)}</span>
-                      </span>
+                    <div key={s.key} className="space-y-0.5 text-[11px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-muted-foreground">{s.name} ×{s.quantity}</span>
+                        <span className="shrink-0 tabular-nums" title={t("trips.saleGross")}>{formatUsd(s.gross_usd)}</span>
+                      </div>
+                      <div className="flex flex-wrap justify-end gap-x-2 tabular-nums">
+                        <span className="text-muted-foreground" title={costTitle()}>{t("figures.purchaseShort")} {costText(s.shown)}</span>
+                        <span className="text-muted-foreground" title={overheadTitle(s.shown)}>{t("figures.overheadShort")} {overheadText(s.shown)}</span>
+                        <span className={negative(s.shown)} title={marginTitle(s.shown)}>{t("figures.realProfit")} {formatUsd(s.shown.realProfit)}{mark(s.shown)}</span>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1287,7 +1289,9 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                           <span className="w-16 whitespace-nowrap text-right">{formatUsd(s.gross_usd)}</span>
                           <span className="hidden w-20 whitespace-nowrap text-right text-muted-foreground sm:inline-block" title={costTitle()}>{costText(s.shown)}</span>
                           <span className="hidden w-20 whitespace-nowrap text-right text-muted-foreground sm:inline-block" title={overheadTitle(s.shown)}>{overheadText(s.shown)}</span>
-                          <span className={`w-28 whitespace-nowrap text-right ${negative(s.shown)}`} title={marginTitle(s.shown)}>{marginText(s.shown)}</span>
+                          <span className={`w-28 whitespace-nowrap text-right ${negative(s.shown)}`} title={marginTitle(s.shown)}>
+                            <span className="sm:hidden">{t("figures.realProfit")} </span>{marginText(s.shown)}
+                          </span>
                           {voidButton(s)}
                         </span>
                       </div>
@@ -1315,15 +1319,19 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                 <div className="truncate text-xs font-medium">{s.name}</div>
                 <div className="text-xs text-muted-foreground">{formatDate(s.sold_at, language)} · ×{s.quantity}</div>
                 <div className="flex justify-between text-[11px] tabular-nums text-muted-foreground">
-                  <span title={t("trips.saleGross")}>{formatUsd(s.gross_usd)}</span>
-                  <span title={costTitle()}>−{costText(s.shown)}</span>
+                  <span>{t("trips.saleGross")}</span>
+                  <span>{formatUsd(s.gross_usd)}</span>
                 </div>
-                <div className="flex justify-between text-[11px] tabular-nums text-muted-foreground">
-                  <span>{t("figures.overheadShare")}</span>
-                  <span title={overheadTitle(s.shown)}>−{overheadText(s.shown)}</span>
+                <div className="flex justify-between text-[11px] tabular-nums text-muted-foreground" title={costTitle()}>
+                  <span>{t("figures.purchaseShort")}</span>
+                  <span>−{costText(s.shown)}</span>
                 </div>
-                <div className="flex items-center justify-between text-xs">
-                  <span className={negative(s.shown)} title={marginTitle(s.shown)}>{marginText(s.shown)}</span>
+                <div className="flex justify-between text-[11px] tabular-nums text-muted-foreground" title={overheadTitle(s.shown)}>
+                  <span>{t("figures.overheadShort")}</span>
+                  <span>−{overheadText(s.shown)}</span>
+                </div>
+                <div className="flex items-center justify-between gap-1 text-xs">
+                  <span className={negative(s.shown)} title={marginTitle(s.shown)}>{t("figures.realProfit")} {marginText(s.shown)}</span>
                   {voidButton(s)}
                 </div>
               </CardContent>

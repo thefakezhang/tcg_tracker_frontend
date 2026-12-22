@@ -3523,5 +3523,10 @@ const ja: { [K in keyof typeof en]: string } = {
   "inventoryEconomics.afterPurchaseCost": "仕入原価差引後",
   "inventoryEconomics.afterPurchaseCostHint": "この販売の純売上から仕入原価を差し引いた金額です（経費配賦前）。",
   "inventory.avgOverhead": "平均経費配賦",
+  "figures.overheadShareUnknown": "* 経費配賦を読み込めませんでした。再読み込みしてください。",
+  "inventory.sellDoneBeforeOverhead": "販売を記録しました - 仕入原価差引後の利益 {profit}（仕入原価 {cost} を差引後。* 経費配賦を読み込めませんでした）",
+  "figures.purchaseShort": "仕入",
+  "figures.overheadShort": "配賦",
+  "inventoryEconomics.status.depleted": "除却済み",
 } as const;
 export default ja;

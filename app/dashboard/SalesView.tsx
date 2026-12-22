@@ -150,7 +150,7 @@ export default function SalesView() {
   const figureCells = (f: SaleFigures) => (
     <>
       <TableCell className="whitespace-nowrap" title={t("figures.purchaseCostHint")}>{formatUsdWhole(f.purchaseCost)}</TableCell>
-      <TableCell className="whitespace-nowrap" title={f.overheadKnown ? t("figures.overheadShareHint") : t("figures.overheadUnknown")}>
+      <TableCell className="whitespace-nowrap" title={f.overheadKnown ? t("figures.overheadShareHint") : t("figures.overheadShareUnknown")}>
         {f.overheadShare === null ? "*" : formatUsdWhole(f.overheadShare)}
       </TableCell>
       <TableCell className={`whitespace-nowrap ${f.realProfit < 0 ? "text-destructive" : ""}`}

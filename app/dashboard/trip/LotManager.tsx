@@ -754,13 +754,19 @@ export default function LotManager(props: LotManagerProps) {
       </div>
     );
   };
+  // What an unsold line's copies carry (purchase cost plus overhead share),
+  // when it has an overhead share and none of it sold; a partly sold line
+  // says so beside its real profit (renderRealized).
+  const lineCarries = (ln: LotLine): number | null => {
+    const econ = lineEconomics(ln);
+    return econ && Number(econ.qty_remaining) > 0 && Number(econ.qty_sold) === 0 && Number(ln.overheadAllocUsd ?? 0) !== 0
+      ? Number(econ.on_hand_cost_usd) : null;
+  };
   // Purchase cost, then the overhead share, then (for a line with copies still
   // on hand and none sold) what those copies carry.
   const renderLineCost = (ln: LotLine) => {
     const overhead = Number(ln.overheadAllocUsd ?? 0);
-    const econ = lineEconomics(ln);
-    const carries = econ && Number(econ.qty_remaining) > 0 && Number(econ.qty_sold) === 0 && overhead !== 0
-      ? Number(econ.on_hand_cost_usd) : null;
+    const carries = lineCarries(ln);
     return (
       <>
         <div title={t("figures.purchaseCostHint")}>
@@ -1649,6 +1655,11 @@ export default function LotManager(props: LotManagerProps) {
                     {lot.lines_imported && Number(ln.overheadAllocUsd ?? 0) !== 0 && (
                       <div className="text-right text-[11px] tabular-nums text-muted-foreground" title={t("figures.overheadShareHint")}>
                         {t("figures.overheadShare")} {formatUsd(Number(ln.overheadAllocUsd))}
+                      </div>
+                    )}
+                    {lot.lines_imported && lineCarries(ln) != null && (
+                      <div className="text-right text-[11px] tabular-nums text-muted-foreground" title={t("figures.carriesHint")}>
+                        {t("figures.carries")} {formatUsd(lineCarries(ln)!)}
                       </div>
                     )}
                     {lot.lines_imported && lineSold(ln) && (

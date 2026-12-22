@@ -125,7 +125,7 @@ Bulk sales carry no receipts until the backend's operational snapshot can restor
 
 ### Purchase cost, overhead share and real profit in the sale history
 
-The trip Sales tab and the global Sales ledger show three figures side by side, in every layout and in the ledger total (operator, 2026-12-21; backend #3464): the **Purchase cost** (the sale row's COGS: purchase plus the lot's own costs), the **Overhead share** (the copies' part of their trip's travel and of the shipments that carried them), and the **Real profit** after both, with its share of gross.
+The trip Sales tab and the global Sales ledger show three figures side by side in every layout, and the global ledger totals them (operator, 2026-12-21; backend #3464): the **Purchase cost** (the sale row's COGS: purchase plus the lot's own costs), the **Overhead share** (the copies' part of their trip's travel and of the shipments that carried them), and the **Real profit** after both, with its share of gross.
 They replace the "Fully loaded cost" and "Margin" pair of 2026-12-14, which folded the share into one cost and left the operator unable to see the purchase cost and what the card shoulders apart.
 The share comes from the backend view `sales_ledger_trip_overhead_v` (`overhead_alloc_usd`: travel plus shipment share; backend migrations 000710, 000723), keyed like `sales_ledger_v` on `(game, sale_id)`.
 It is read beside the ledger, not from it: the ledger feeds every GL read, and a column there would make each one compute the allocation.

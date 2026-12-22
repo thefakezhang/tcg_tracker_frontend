@@ -34,7 +34,8 @@ export interface InventoryEconomicsRow {
   quantity: number;
   qty_remaining: number;
   qty_sold: number;
-  lifecycle_status: "unsold" | "partial" | "sold";
+  // "depleted": nothing on hand and not all of it sold, i.e. written off.
+  lifecycle_status: "unsold" | "partial" | "sold" | "depleted";
   direct_purchase_cost_usd: number;
   acquisition_cost_alloc_usd: number;
   // Purchase cost plus the overhead share: backend inventory_economics_v adds

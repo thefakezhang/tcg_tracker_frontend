@@ -179,9 +179,9 @@ interface SourceRow {
   qtyOnHand: number;
   /** Purchase cost per copy: purchase plus the lot's shipping, tax and fees. */
   unitCostUsd: number;
-  /** The line's whole overhead share (trip travel and shipment costs) and its
-   * quantity, so a sale's share is spread exactly as the backend spreads it. */
-  overheadUsd: number;
+  /** The line's whole overhead share (trip travel and shipment costs), or null
+   * when it could not be read; and the line's quantity, to spread it per copy. */
+  overheadUsd: number | null;
   quantity: number;
   consigned: number;
   // Theoretical exit for THIS lot's remaining copies (null when the line has no
@@ -234,7 +234,9 @@ interface SaleFeedback {
   identity: SaleOpeningIdentity;
   lineId: number | null;
   error: string | null;
-  done: { profitUsd: number; costUsd: number; overheadUsd: number } | null;
+  // profitUsd is the real profit when overheadUsd is known, and the profit
+  // after purchase cost only when the share could not be read (null).
+  done: { profitUsd: number; costUsd: number; overheadUsd: number | null } | null;
 }
 
 interface CardDetails {
@@ -548,6 +550,9 @@ export default function CardDetailModal({
           priced: r.priced === true,
         });
       }
+      // A failed read (or a statement timeout) leaves every share unknown,
+      // shown as "*", never as a share of zero.
+      const overheadKnown = !overhead.error;
       const overheadByLineId = new Map<number, number>();
       for (const r of ((overhead.data as Record<string, unknown>[] | null) ?? [])) {
         overheadByLineId.set(
@@ -568,7 +573,7 @@ export default function CardDetailModal({
           tripName: lot?.trips?.name ?? null,
           qtyOnHand,
           unitCostUsd: Number(r.allocated_cost_usd) / qty,
-          overheadUsd: overheadByLineId.get(Number(r.line_id)) ?? 0,
+          overheadUsd: overheadKnown ? overheadByLineId.get(Number(r.line_id)) ?? 0 : null,
           quantity: qty,
           consigned: Math.max(0, Math.min(Number(r.consigned_qty) || 0, qtyOnHand)),
           exitGrossUsd: hit?.priced ? hit.exit_gross_usd : null,
@@ -995,17 +1000,30 @@ export default function CardDetailModal({
             // The successful write changed inventory even if its opening closed.
             bumpOwnedInventory();
             if (committedOpening.current !== openingIdentity) return;
-            const row = (Array.isArray(data) ? data[0] : data) as { margin_usd?: number; cogs_usd?: number } | null;
-            // The sale's overhead share, spread over the line's copies the way
-            // sales_ledger_trip_overhead_v spreads it, and the real profit after it.
-            const share = Math.round((s.overheadUsd * qty / s.quantity) * 100) / 100;
+            const row = (Array.isArray(data) ? data[0] : data) as { sale_id?: number; margin_usd?: number; cogs_usd?: number } | null;
             const margin = Number(row?.margin_usd ?? 0);
+            // The recorded sale's overhead share, read back from the view that
+            // books it per sale (sales_ledger_trip_overhead_v, backend 000710,
+            // 000723); no row means it shoulders none. A failed read leaves it
+            // unknown, and the message then gives the profit after purchase
+            // cost only, never calling that the real profit.
+            let share: number | null = null;
+            if (row?.sale_id != null) {
+              const { data: shareRow, error: shareError } = await createClient()
+                .from("sales_ledger_trip_overhead_v")
+                .select("overhead_alloc_usd")
+                .eq("game", activeGame)
+                .eq("sale_id", row.sale_id)
+                .maybeSingle();
+              if (!shareError) share = Number((shareRow as { overhead_alloc_usd?: number } | null)?.overhead_alloc_usd ?? 0);
+            }
+            if (committedOpening.current !== openingIdentity) return;
             setSaleFeedback({
               identity: openingIdentity,
               lineId: null,
               error: null,
               done: {
-                profitUsd: Math.round((margin - share) * 100) / 100,
+                profitUsd: share == null ? margin : Math.round((margin - share) * 100) / 100,
                 costUsd: Number(row?.cogs_usd ?? 0),
                 overheadUsd: share,
               },
@@ -1014,8 +1032,10 @@ export default function CardDetailModal({
           const onHand = sourceRows.reduce((s, r) => s + r.qtyOnHand, 0);
           const basis = sourceRows.reduce((s, r) => s + r.qtyOnHand * r.unitCostUsd, 0);
           const avg = onHand > 0 ? basis / onHand : 0;
-          // The overhead share the copies on hand shoulder, and what they carry.
-          const overheadOnHand = sourceRows.reduce((s, r) => s + (r.overheadUsd * r.qtyOnHand) / r.quantity, 0);
+          // The overhead share the copies on hand shoulder, and what they carry;
+          // unknown when any source line's share could not be read.
+          const overheadUnknown = sourceRows.some((r) => r.overheadUsd == null);
+          const overheadOnHand = sourceRows.reduce((s, r) => s + ((r.overheadUsd ?? 0) * r.qtyOnHand) / r.quantity, 0);
           const avgOverhead = onHand > 0 ? overheadOnHand / onHand : 0;
           // Card level: only the priced lots go into the ratio, and the footer
           // says how many those were, so a partly-quoted card can't read as a
@@ -1040,7 +1060,11 @@ export default function CardDetailModal({
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
                       <span title={t("figures.purchaseCostHint")}>{s.qtyOnHand}× · {t("figures.purchaseCost")} {formatUsd(s.unitCostUsd)}/ea</span>
-                      {s.overheadUsd !== 0 && (
+                      {s.overheadUsd == null ? (
+                        <span className="text-muted-foreground" title={t("figures.overheadShareUnknown")}>
+                          {t("figures.overheadShare")} *
+                        </span>
+                      ) : s.overheadUsd !== 0 && (
                         <span className="text-muted-foreground" title={t("figures.overheadShareHint")}>
                           {t("figures.overheadShare")} {formatUsd(s.overheadUsd / s.quantity)}/ea
                         </span>
@@ -1105,18 +1129,28 @@ export default function CardDetailModal({
               ))}
               {sellDone && (
                 <div role="status" className="text-emerald-600 dark:text-emerald-400">
-                  {t("inventory.sellDone", {
-                    profit: formatUsd(sellDone.profitUsd),
-                    cost: formatUsd(sellDone.costUsd),
-                    overhead: formatUsd(sellDone.overheadUsd),
-                  })}
+                  {sellDone.overheadUsd == null
+                    ? t("inventory.sellDoneBeforeOverhead", {
+                        profit: formatUsd(sellDone.profitUsd),
+                        cost: formatUsd(sellDone.costUsd),
+                      })
+                    : t("inventory.sellDone", {
+                        profit: formatUsd(sellDone.profitUsd),
+                        cost: formatUsd(sellDone.costUsd),
+                        overhead: formatUsd(sellDone.overheadUsd),
+                      })}
                 </div>
               )}
               <div className="flex items-baseline justify-between gap-2 border-t pt-0.5 font-medium" title={t("figures.purchaseCostHint")}>
                 <span>{t("inventory.avgLanded")}</span>
                 <span className="tabular-nums">{formatUsd(avg)}/ea</span>
               </div>
-              {overheadOnHand > 0.005 && (
+              {overheadUnknown ? (
+                <div className="flex items-baseline justify-between gap-2" title={t("figures.overheadShareUnknown")}>
+                  <span className="text-muted-foreground">{t("inventory.avgOverhead")}</span>
+                  <span className="tabular-nums">*</span>
+                </div>
+              ) : overheadOnHand > 0.005 && (
                 <>
                   <div className="flex items-baseline justify-between gap-2" title={t("figures.overheadShareHint")}>
                     <span className="text-muted-foreground">{t("inventory.avgOverhead")}</span>

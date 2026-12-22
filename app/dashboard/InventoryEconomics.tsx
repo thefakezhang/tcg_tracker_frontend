@@ -35,17 +35,18 @@ const STATUS_FILTERS = ["all", "unsold", "partial", "sold"] as const;
 
 // The last figure of a line: the real profit of its sold copies, or, for a
 // line with nothing sold, the cost its unsold copies carry. A partly sold line
-// shows both.
-function ProfitOrCarries({ row, labelled = false }: { row: InventoryEconomicsRow; labelled?: boolean }) {
+// shows both, and a line with nothing sold and nothing on hand (written off)
+// shows its real profit, $0.00 with no sale. Each figure names its stage.
+function ProfitOrCarries({ row }: { row: InventoryEconomicsRow }) {
   const { t } = useTranslation();
   const sold = Number(row.qty_sold) > 0;
   const onHand = Number(row.qty_remaining) > 0;
   const profit = Number(row.profit_usd);
   return (
     <>
-      {sold && (
+      {(sold || !onHand) && (
         <span className={`block ${profit < 0 ? "text-destructive" : ""}`} title={t("figures.realProfitHint")}>
-          {labelled || onHand ? `${t("figures.realProfit")} ` : ""}{money(profit)}
+          {t("figures.realProfit")} {money(profit)}
         </span>
       )}
       {onHand && (
@@ -296,7 +297,7 @@ export default function InventoryEconomics({
             <span className="shrink-0 text-right text-xs tabular-nums">
               <span className="block">{t("figures.purchaseCost")} {money(purchaseCostOf(row))}</span>
               <span className="block text-muted-foreground">{t("figures.overheadShare")} {money(overheadShareOf(row))}</span>
-              <ProfitOrCarries row={row} labelled />
+              <ProfitOrCarries row={row} />
             </span>
           </button>
         ))}

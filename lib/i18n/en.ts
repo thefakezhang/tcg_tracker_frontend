@@ -3527,5 +3527,10 @@ const en = {
   "inventoryEconomics.afterPurchaseCost": "After purchase cost",
   "inventoryEconomics.afterPurchaseCostHint": "This sale's net proceeds less its purchase cost, before its overhead share.",
   "inventory.avgOverhead": "Avg overhead share",
+  "figures.overheadShareUnknown": "* The overhead share could not be loaded. Reload to try again.",
+  "inventory.sellDoneBeforeOverhead": "Sale recorded - profit after purchase cost {profit} (after {cost} purchase cost; * the overhead share could not be loaded)",
+  "figures.purchaseShort": "Purchase",
+  "figures.overheadShort": "Overhead",
+  "inventoryEconomics.status.depleted": "Written off",
 } as const;
 export default en;
