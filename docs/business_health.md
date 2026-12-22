@@ -6,12 +6,12 @@ The rules behind each figure live in the backend's `docs/business_health.md`.
 
 ## What is on the page
 
-1. Headline cards: owner capital contributed (`get_trial_balance`, equity account 3000), cash deployed, inventory at cost, realized margin, sales net (`business_cash_position_v`).
+1. Headline cards: owner capital contributed (`get_trial_balance`, equity account 3000), cash deployed, inventory at cost, realized margin, sales net (`business_cash_position_v`). The realized margin counts sales made for dollars plus the margin sold in Japan that each trip has released as its Japanese stock sold, and says both that and what is still in Japanese stock; sales net says how much of it was sold in Japan (backend #3473, `docs/real_profit.md`).
 2. **Money tied up per trip** (`business_trip_capital_v`, backend 000729).
 3. **Stock turned into sales, weekly**, with weeks of stock on hand (`business_weekly_turnover_v`, `business_stock_turnover_v`).
 4. **Old stock**: the share of on-hand cost held over 90 days, against the year-two target (`business_stock_turnover_v`).
 5. **Sell-through by price band** for the latest trip (`business_price_band_sell_through_v`).
-6. Monthly cashflow, economics by trip, leg and segment, sales velocity, inventory aging (backend 000352).
+6. Monthly cashflow, economics by trip, leg and segment, sales velocity, inventory aging (backend 000352). In the segment table, real profit and ROC count dollar sales only; the copies sold in Japan have their own column, worked out from the lines of `inventory_economics_v` the sales made in Japan drew from. Their release is per trip and in the headline, not in this table.
 
 ## Why the 000729 cards exist
 
@@ -72,11 +72,12 @@ The backend pull request merges first, and the migration is applied after it.
 
 - `lib/business-health.test.ts`: ordering, tied-up state, axis, band selection, number coercion.
 - `app/dashboard/MoneyTiedUpCards.test.tsx`: each card with the real English strings, and the section with and without the 000729 views.
-- `npm run test:e2e:business-health`: the section at 390 and 1440 pixels in English and Japanese against `app/e2e/business-health/fixture-data.json`, with and without the 000729 views; checks no horizontal page overflow, chart geometry and label overlap, and saves full-page and per-card screenshots.
+- `npm run test:e2e:business-health`: the section at 390 and 1440 pixels in English and Japanese against `app/e2e/business-health/fixture-data.json`, with and without the 000729 views; checks no horizontal page overflow, chart geometry and label overlap, that the realized margin adds only the released part of the copies sold in Japan and the export segment leaves them out, and saves full-page and per-card screenshots.
+- `app/dashboard/profit-sold-for-dollars.test.tsx`: the realized margin headline and the segment table with a sale made in Japan.
 
 Every figure, trip name and date in the fixtures is invented, because this repository is public.
 
 ## Non-goals
 
 - No alerts.
-- No arithmetic in the browser beyond ordering and display: the netting, bases and windows are the backend views', where integration tests pin them.
+- No arithmetic in the browser beyond ordering and display: the netting, bases and windows are the backend views', where integration tests pin them. The one exception is the sales made in Japan (#3473): the views add every sale, and which sales were made in Japan, and how much of their margin each trip has released, is decided in `app/dashboard/japan-stock.ts`.

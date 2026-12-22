@@ -19,6 +19,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import ExitCostSettings from "./ExitCostSettings";
 import InventoryEconomics from "./InventoryEconomics";
 import BuyerFloatView from "./BuyerFloatView";
+import { bothLegs, fetchJapanRelease, releaseOfAll } from "./japan-stock";
 
 // Business-level financials, all derived from the general ledger (docs/general_ledger.md).
 
@@ -49,6 +50,10 @@ export default function FinancesView() {
   const [caps, setCaps] = useState<TripCapital[]>([]);
   const [trips, setTrips] = useState<Map<number, TripLite>>(new Map());
   const [cashFlow, setCashFlow] = useState<CashFlowRow[]>([]);
+  // The margin from cards sold in Japan inside net income, and how much of it
+  // the trips have released (japan-stock.ts); undefined while loading, null
+  // when it could not be read.
+  const [japan, setJapan] = useState<{ total: number; released: number; inStock: number } | null | undefined>(undefined);
   const [entryOpen, setEntryOpen] = useState(false);
   const [register, setRegister] = useState<GlAccount | null>(null);
   const [section, setSection] =
@@ -56,7 +61,10 @@ export default function FinancesView() {
 
   const fetchAll = useCallback(async () => {
     const supabase = createClient();
-    const [acc, tb, is, jn, cap, tr, cf] = await Promise.all([
+    const japanRead = fetchJapanRelease(supabase)
+      .then(({ stock, sellThrough }) => ({ total: bothLegs(stock.margin), ...releaseOfAll(stock, sellThrough) }))
+      .catch(() => null);
+    const [acc, tb, is, jn, cap, tr, cf, japanNote] = await Promise.all([
       supabase.from("gl_accounts").select("account_id, code, name, type, is_cash, is_owner").eq("is_active", true).order("sort"),
       supabase.rpc("get_trial_balance"),
       supabase.rpc("get_income_statement"),
@@ -64,7 +72,9 @@ export default function FinancesView() {
       supabase.rpc("get_trip_capital_invested"),
       supabase.from("trips").select("trip_id, name, started_at"),
       supabase.rpc("get_cash_flow"),
+      japanRead,
     ]);
+    setJapan(japanNote);
     setAccounts((acc.data as GlAccount[]) ?? []);
     setTrial((tb.data as TrialRow[]) ?? []);
     setIncome((is.data as IncomeRow[]) ?? []);
@@ -127,6 +137,16 @@ export default function FinancesView() {
             <span>{t("gl.netIncome")}</span>
             <span className={`tabular-nums ${revTotal - expTotal < 0 ? "text-destructive" : ""}`}>{usd(revTotal - expTotal)}</span>
           </div>
+          {/* The books count every sale, so net income has the margin sold in
+              Japan in full; say how much, and how much the trips have
+              released. The GL figure itself stays as it is. */}
+          {japan !== undefined && (
+            <p className="mt-1 text-xs text-muted-foreground" data-testid="net-income-japan-note">
+              {japan
+                ? t("gl.netIncomeJapanNote", { total: usd(japan.total), released: usd(japan.released), inStock: usd(japan.inStock) })
+                : t("gl.netIncomeJapanUnknown")}
+            </p>
+          )}
         </CardContent>
       </Card>
 

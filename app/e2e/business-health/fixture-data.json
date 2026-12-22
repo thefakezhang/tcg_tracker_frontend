@@ -50,6 +50,20 @@
    "cogs_usd": 2646.53,
    "realized_profit_usd": 416.77,
    "on_hand_cost_usd": 9755.0
+  },
+  {
+   "trip_id": 901,
+   "trip_name": "Fixture spring trip",
+   "leg": "export",
+   "game": "pokemon",
+   "segment": "raw single",
+   "units": 10,
+   "units_sold": 8,
+   "landed_cost_usd": 800,
+   "net_proceeds_usd": 930,
+   "cogs_usd": 640,
+   "realized_profit_usd": 290,
+   "on_hand_cost_usd": 160
   }
  ],
  "business_velocity_v": [
@@ -562,6 +576,129 @@
    "written_off_cost_usd": 0,
    "on_hand_cost_usd": 13.93,
    "sold_cost_share": 0.991
+  }
+ ],
+ "customers": [
+  {
+   "customer_id": 1,
+   "location": "Fixture-ku, Tokyo"
+  },
+  {
+   "customer_id": 2,
+   "location": "Ohio"
+  }
+ ],
+ "sales_ledger_v": [
+  {
+   "game": "pokemon",
+   "kind": "single",
+   "sale_id": 1,
+   "leg": "export",
+   "gross_usd": 700,
+   "fees_usd": 0,
+   "cogs_usd": 480,
+   "margin_usd": 220,
+   "orig_currency": "JPY",
+   "customer_id": null,
+   "is_reverted": false
+  },
+  {
+   "game": "pokemon",
+   "kind": "single",
+   "sale_id": 4,
+   "leg": "export",
+   "gross_usd": 260,
+   "fees_usd": 30,
+   "cogs_usd": 160,
+   "margin_usd": 70,
+   "orig_currency": "USD",
+   "customer_id": 2,
+   "is_reverted": false
+  }
+ ],
+ "pokemon_sale_layers": [
+  {
+   "sale_layer_id": 1,
+   "sale_id": 1,
+   "trip_id": 901,
+   "lot_line_id": 31,
+   "margin_usd": 220,
+   "gross_alloc_usd": 700,
+   "fees_alloc_usd": 0
+  },
+  {
+   "sale_layer_id": 4,
+   "sale_id": 4,
+   "trip_id": 901,
+   "lot_line_id": 31,
+   "margin_usd": 70,
+   "gross_alloc_usd": 260,
+   "fees_alloc_usd": 30
+  }
+ ],
+ "inventory_economics_v": [
+  {
+   "line_key": "pokemon:31",
+   "game": "pokemon",
+   "lot_line_id": 31,
+   "trip_id": 901,
+   "leg": "export",
+   "item_type": "single",
+   "psa_grade": null,
+   "quantity": 10,
+   "trip_overhead_alloc_usd": 0,
+   "shipment_overhead_alloc_usd": 0,
+   "net_proceeds_usd": 930,
+   "profit_usd": 290,
+   "sale_activity": [
+    {
+     "sale_id": 1,
+     "sale_group": null,
+     "sold_at": "2030-04-05",
+     "quantity": 6,
+     "gross_usd": 700,
+     "expenses_usd": 0,
+     "cogs_usd": 480,
+     "profit_usd": 220
+    },
+    {
+     "sale_id": 4,
+     "sale_group": null,
+     "sold_at": "2030-04-20",
+     "quantity": 2,
+     "gross_usd": 260,
+     "expenses_usd": 30,
+     "cogs_usd": 160,
+     "profit_usd": 70
+    }
+   ]
+  },
+  {
+   "line_key": "pokemon:32",
+   "game": "pokemon",
+   "lot_line_id": 32,
+   "trip_id": 901,
+   "leg": "import",
+   "item_type": "single",
+   "psa_grade": null,
+   "quantity": 8,
+   "landed_cost_usd": 4000,
+   "trip_overhead_alloc_usd": 0,
+   "shipment_overhead_alloc_usd": 0,
+   "net_proceeds_usd": 1500,
+   "profit_usd": 500,
+   "sale_activity": [
+    {
+     "sale_id": 5,
+     "sale_group": null,
+     "sold_at": "2030-04-22",
+     "quantity": 2,
+     "gross_usd": 1500,
+     "expenses_usd": 0,
+     "cogs_usd": 1000,
+     "profit_usd": 500
+    }
+   ]
   }
  ]
 }

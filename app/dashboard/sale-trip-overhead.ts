@@ -120,3 +120,25 @@ export function sumOverhead(shares: ReadonlyArray<number | null>): number | null
 export function figureMark(f: SaleFigures): string {
   return f.overheadKnown ? "" : "*";
 }
+
+/** Totals of a list of sales, split by where the money ended up (japan-stock.ts). */
+export type SplitTotals = {
+  /** Sales made for dollars: the three figures, and their gross. */
+  dollars: { gross: number; figures: SaleFigures; count: number };
+  /** Sales made in Japan, never added into the total above. */
+  japan: { gross: number; figures: SaleFigures; count: number };
+};
+
+/** Sums sales for dollars and sales in Japan apart, never together. */
+export function splitTotals(
+  sales: ReadonlyArray<{ gross: number; cogs: number; margin: number; overhead: number | null; japan: boolean }>,
+): SplitTotals {
+  const part = (japan: boolean) => {
+    const own = sales.filter((s) => s.japan === japan);
+    const gross = cents(own.reduce((a, s) => a + s.gross, 0));
+    const cogs = own.reduce((a, s) => a + s.cogs, 0);
+    const margin = own.reduce((a, s) => a + s.margin, 0);
+    return { gross, figures: saleFigures({ gross, cogs, margin }, sumOverhead(own.map((s) => s.overhead))), count: own.length };
+  };
+  return { dollars: part(false), japan: part(true) };
+}

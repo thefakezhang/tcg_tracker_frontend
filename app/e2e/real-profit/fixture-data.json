@@ -15,18 +15,18 @@
       "trip_id": 901,
       "name": "Fixture trip A",
       "status": "closed",
-      "export_revenue_usd": 0,
-      "export_profit_usd": 0,
+      "export_revenue_usd": 77,
+      "export_profit_usd": 29,
       "import_realized_margin_usd": 54,
       "expenses_usd": 40,
-      "realized_net_usd": 14,
-      "roi_pct": 7.1
+      "realized_net_usd": 43,
+      "roi_pct": 30.1
     }
   ],
   "trip_position": {
     "inv_import_usd": 80,
     "inv_export_usd": 0,
-    "margin_usd": 54,
+    "margin_usd": 83,
     "expenses_usd": 40
   },
   "sales_ledger_v": [
@@ -125,6 +125,102 @@
       "variant_edition": null,
       "image_url": null,
       "customer_id": null
+    },
+    {
+      "sale_id": 4,
+      "kind": "single",
+      "game": "pokemon",
+      "sale_group": null,
+      "regional_name": "Fixture Card Export",
+      "english_name": "Fixture Card Export",
+      "set_code": "FX1",
+      "card_number": "004",
+      "misc_info": null,
+      "variant_label": null,
+      "leg": "export",
+      "sold_at": "2026-05-06",
+      "quantity": 1,
+      "gross_usd": 25,
+      "fees_usd": 0,
+      "cogs_usd": 15,
+      "margin_usd": 10,
+      "orig_currency": "JPY",
+      "proceeds_orig": 3750,
+      "fx_rate_used": 0.0066667,
+      "is_reverted": false,
+      "lot_status": null,
+      "card_id": 104,
+      "product_id": null,
+      "condition_id": 1,
+      "psa_grade": 0,
+      "sealed_condition": null,
+      "variant_edition": null,
+      "image_url": null,
+      "customer_id": null
+    },
+    {
+      "sale_id": 5,
+      "kind": "single",
+      "game": "pokemon",
+      "sale_group": null,
+      "regional_name": "Fixture Card Export",
+      "english_name": "Fixture Card Export",
+      "set_code": "FX1",
+      "card_number": "004",
+      "misc_info": null,
+      "variant_label": null,
+      "leg": "export",
+      "sold_at": "2026-05-07",
+      "quantity": 1,
+      "gross_usd": 22,
+      "fees_usd": 0,
+      "cogs_usd": 15,
+      "margin_usd": 7,
+      "orig_currency": "USD",
+      "proceeds_orig": 22,
+      "fx_rate_used": 1,
+      "is_reverted": false,
+      "lot_status": null,
+      "card_id": 104,
+      "product_id": null,
+      "condition_id": 1,
+      "psa_grade": 0,
+      "sealed_condition": null,
+      "variant_edition": null,
+      "image_url": null,
+      "customer_id": 7
+    },
+    {
+      "sale_id": 6,
+      "kind": "single",
+      "game": "pokemon",
+      "sale_group": null,
+      "regional_name": "Fixture Card Export",
+      "english_name": "Fixture Card Export",
+      "set_code": "FX1",
+      "card_number": "004",
+      "misc_info": null,
+      "variant_label": null,
+      "leg": "export",
+      "sold_at": "2026-06-03",
+      "quantity": 1,
+      "gross_usd": 30,
+      "fees_usd": 3,
+      "cogs_usd": 15,
+      "margin_usd": 12,
+      "orig_currency": "USD",
+      "proceeds_orig": 30,
+      "fx_rate_used": 1,
+      "is_reverted": false,
+      "lot_status": null,
+      "card_id": 104,
+      "product_id": null,
+      "condition_id": 1,
+      "psa_grade": 0,
+      "sealed_condition": null,
+      "variant_edition": null,
+      "image_url": null,
+      "customer_id": 8
     }
   ],
   "sales_ledger_trip_overhead_v": [
@@ -179,7 +275,18 @@
       "profit_usd": 58,
       "allocation_snapshot": {},
       "finalization_snapshot": null,
-      "sale_activity": []
+      "sale_activity": [
+        {
+          "sale_id": 1,
+          "sale_group": null,
+          "sold_at": "2026-06-01",
+          "quantity": 2,
+          "gross_usd": 100,
+          "expenses_usd": 16,
+          "cogs_usd": 20,
+          "profit_usd": 64
+        }
+      ]
     },
     {
       "line_key": "pokemon:12",
@@ -261,7 +368,90 @@
       "profit_usd": 0,
       "allocation_snapshot": {},
       "finalization_snapshot": null,
-      "sale_activity": []
+      "sale_activity": [
+        {
+          "sale_id": 7,
+          "sale_group": null,
+          "sold_at": "2026-06-05",
+          "quantity": 1,
+          "gross_usd": 0,
+          "expenses_usd": 0,
+          "cogs_usd": 5,
+          "profit_usd": 0
+        }
+      ]
+    },
+    {
+      "line_key": "pokemon:14",
+      "lot_line_id": 14,
+      "lot_id": 7,
+      "trip_id": 901,
+      "trip_name": "Fixture trip A",
+      "leg": "export",
+      "acquired_at": "2026-04-28",
+      "finalized_at": "2026-04-29",
+      "game": "pokemon",
+      "item_type": "single",
+      "card_id": 104,
+      "product_id": null,
+      "condition_id": 1,
+      "psa_grade": 0,
+      "sealed_condition": null,
+      "variant_edition": null,
+      "name": "Fixture Card Export",
+      "english_name": "Fixture Card Export",
+      "set_code": "FX1",
+      "card_number": "004",
+      "image_url": null,
+      "quantity": 3,
+      "qty_remaining": 0,
+      "qty_sold": 3,
+      "lifecycle_status": "sold",
+      "direct_purchase_cost_usd": 45,
+      "acquisition_cost_alloc_usd": 0,
+      "landed_cost_usd": 45,
+      "trip_overhead_alloc_usd": 0,
+      "shipment_overhead_alloc_usd": 0,
+      "on_hand_cost_usd": 0,
+      "gross_usd": 77,
+      "sale_expenses_usd": 3,
+      "net_proceeds_usd": 74,
+      "cogs_usd": 45,
+      "profit_usd": 29,
+      "allocation_snapshot": {},
+      "finalization_snapshot": null,
+      "sale_activity": [
+        {
+          "sale_id": 4,
+          "sale_group": null,
+          "sold_at": "2026-05-06",
+          "quantity": 1,
+          "gross_usd": 25,
+          "expenses_usd": 0,
+          "cogs_usd": 15,
+          "profit_usd": 10
+        },
+        {
+          "sale_id": 5,
+          "sale_group": null,
+          "sold_at": "2026-05-07",
+          "quantity": 1,
+          "gross_usd": 22,
+          "expenses_usd": 0,
+          "cogs_usd": 15,
+          "profit_usd": 7
+        },
+        {
+          "sale_id": 6,
+          "sale_group": null,
+          "sold_at": "2026-06-03",
+          "quantity": 1,
+          "gross_usd": 30,
+          "expenses_usd": 3,
+          "cogs_usd": 15,
+          "profit_usd": 12
+        }
+      ]
     }
   ],
   "inventory_holdings_v": [
@@ -415,6 +605,19 @@
       "lines_imported": true,
       "trip_id": 901,
       "origin_place_id": null
+    },
+    {
+      "lot_id": 7,
+      "leg": "export",
+      "acquired_at": "2026-04-28",
+      "shop_label": "Fixture export shop",
+      "orig_currency": "USD",
+      "total_cost_orig": 45,
+      "fx_rate_used": 1,
+      "total_cost_usd": 45,
+      "lines_imported": true,
+      "trip_id": 901,
+      "origin_place_id": null
     }
   ],
   "pokemon_lot_lines": [
@@ -516,7 +719,18 @@
       "tier": 1
     }
   ],
-  "customers": [],
+  "customers": [
+    {
+      "customer_id": 7,
+      "name": "Fixture Tokyo Shop",
+      "location": "Fixture-cho, Tokyo"
+    },
+    {
+      "customer_id": 8,
+      "name": "Fixture US Buyer",
+      "location": "Ohio"
+    }
+  ],
   "exchange_rates": [
     {
       "from_currency": "JPY",
@@ -554,5 +768,61 @@
   "partners": [],
   "pokemon_grade_signals": [],
   "shipment_summary_v": [],
-  "stock_places": []
+  "stock_places": [],
+  "get_trip_pnl": [
+    {
+      "trip_id": 901,
+      "import_lot_cost_usd": 58,
+      "import_realized_margin_usd": 54,
+      "import_unrealized_cost_usd": 40,
+      "export_lot_cost_usd": 45,
+      "export_realized_margin_usd": 29,
+      "export_unrealized_cost_usd": 0,
+      "expenses_usd": 40,
+      "realized_net_usd": 43,
+      "net_cash_usd": -9
+    }
+  ],
+  "get_trip_capital_invested": [
+    {
+      "trip_id": 901,
+      "capital_invested_usd": 120,
+      "cumulative_invested_usd": 120
+    }
+  ],
+  "pokemon_sale_layers": [
+    {
+      "sale_layer_id": 41,
+      "sale_id": 4,
+      "lot_line_id": 14,
+      "trip_id": 901,
+      "qty": 1,
+      "cogs_usd": 15,
+      "gross_alloc_usd": 25,
+      "fees_alloc_usd": 0,
+      "margin_usd": 10
+    },
+    {
+      "sale_layer_id": 51,
+      "sale_id": 5,
+      "lot_line_id": 14,
+      "trip_id": 901,
+      "qty": 1,
+      "cogs_usd": 15,
+      "gross_alloc_usd": 22,
+      "fees_alloc_usd": 0,
+      "margin_usd": 7
+    },
+    {
+      "sale_layer_id": 61,
+      "sale_id": 6,
+      "lot_line_id": 14,
+      "trip_id": 901,
+      "qty": 1,
+      "cogs_usd": 15,
+      "gross_alloc_usd": 30,
+      "fees_alloc_usd": 3,
+      "margin_usd": 12
+    }
+  ]
 }

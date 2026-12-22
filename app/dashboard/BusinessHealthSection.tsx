@@ -7,15 +7,25 @@
 // reconciliation exits separated. The 000729 views (money tied up per trip,
 // weekly turnover, old stock, sell-through by price band) render through
 // MoneyTiedUpCards; see docs/business_health.md.
+//
+// Profit counts sales made for dollars (japan-stock.ts, backend #3473): the
+// margin of the cards sold in Japan bought Japanese stock, so the realized
+// margin adds it back only as each trip's Japanese stock sells for dollars,
+// and the segment table leaves it out and shows it apart.
 import { useCallback, useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useTranslation } from "@/lib/i18n";
+import { formatUsdWhole } from "@/lib/money";
 import type {
   PriceBandRow, StockTurnoverRow, TripCapitalRow, WeeklyTurnoverRow,
 } from "@/lib/business-health";
 import {
   OldStockCard, PriceBandCard, TripCapitalCard, WeeklyTurnoverCard,
 } from "./MoneyTiedUpCards";
+import {
+  bothLegs, fetchImportSellThrough, fetchJapanLines, fetchJapanStock, japanBySegment, releaseOfAll, segmentKey,
+  type JapanStock, type LineSplit,
+} from "./japan-stock";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
@@ -74,8 +84,9 @@ interface AgingRow {
   median_days_held: number | null;
 }
 
+// Whole dollars, the sign before the symbol ("-$1,234", never "$-1,234").
 const usd = (n: number | null | undefined) =>
-  n == null ? "-" : `$${Math.round(n).toLocaleString("en-US")}`;
+  n == null ? "-" : formatUsdWhole(Number(n));
 const pct = (num: number, den: number) =>
   den > 0 ? `${((100 * num) / den).toFixed(1)}%` : "-";
 const days = (n: number | null) => (n == null ? "-" : `${Math.round(n)}d`);
@@ -92,10 +103,22 @@ export default function BusinessHealthSection() {
   const [weeks, setWeeks] = useState<WeeklyTurnoverRow[]>([]);
   const [stockTurnover, setStockTurnover] = useState<StockTurnoverRow | null>(null);
   const [priceBands, setPriceBands] = useState<PriceBandRow[]>([]);
+  // The sales made in Japan; undefined while loading, null when unreadable.
+  const [japan, setJapan] = useState<{
+    stock: JapanStock; bySegment: Map<string, LineSplit>; released: number; inStock: number;
+  } | null | undefined>(undefined);
 
   const fetchAll = useCallback(async () => {
     const supabase = createClient();
-    const [pos, mon, seg, vel, age, trial, cap, week, stock, band] = await Promise.all([
+    const japanRead = (async () => {
+      const stock = await fetchJapanStock(supabase);
+      const [lines, sellThrough] = await Promise.all([
+        fetchJapanLines(supabase, stock.layers),
+        fetchImportSellThrough(supabase, stock.keys),
+      ]);
+      return { stock, bySegment: japanBySegment(lines, stock.keys), ...releaseOfAll(stock, sellThrough) };
+    })().catch(() => null);
+    const [pos, mon, seg, vel, age, trial, cap, week, stock, band, japanSales] = await Promise.all([
       supabase.from("business_cash_position_v").select("*").single(),
       supabase.from("business_monthly_cashflow_v").select("*").order("period_month"),
       supabase.from("business_segment_economics_v").select("*").order("trip_id", { ascending: true, nullsFirst: false }),
@@ -108,7 +131,9 @@ export default function BusinessHealthSection() {
       supabase.from("business_weekly_turnover_v").select("*").order("week_start"),
       supabase.from("business_stock_turnover_v").select("*").maybeSingle(),
       supabase.from("business_price_band_sell_through_v").select("*").order("band_order"),
+      japanRead,
     ]);
+    setJapan(japanSales);
     setPosition((pos.data as CashPosition | null) ?? null);
     setMonths((mon.data as MonthRow[]) ?? []);
     setSegments((seg.data as SegmentRow[]) ?? []);
@@ -131,6 +156,14 @@ export default function BusinessHealthSection() {
     ? position.pokemon_sales_net_usd + position.sealed_sales_net_usd + position.mtg_sales_net_usd + bulkNet
     : 0;
   const deployed = position ? position.purchases_usd + position.trip_expenses_usd - salesNet : 0;
+  // Realized margin counts sales made for dollars, plus the margin sold in
+  // Japan each trip has released as its Japanese stock sold; the rest is
+  // shown apart. Unknown (a dash) when the sales in Japan could not be read.
+  const japanMargin = japan ? bothLegs(japan.stock.margin) : null;
+  const dollarMargin = position && japan && japanMargin != null
+    ? Math.round((Number(position.realized_margin_usd) - japanMargin + japan.released) * 100) / 100
+    : null;
+  const segmentJapan = (s: SegmentRow) => japan?.bySegment.get(segmentKey(s)) ?? null;
 
   return (
     <div className="space-y-4">
@@ -150,7 +183,16 @@ export default function BusinessHealthSection() {
         </Card>
         <Card>
           <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">{t("finances.healthRealized")}</CardTitle></CardHeader>
-          <CardContent className="text-xl font-semibold tabular-nums">{usd(position?.realized_margin_usd)}</CardContent>
+          <CardContent className="text-xl font-semibold tabular-nums" data-testid="health-realized">
+            <span title={japan === null ? t("finances.healthJapanUnknown") : undefined}>{usd(dollarMargin)}</span>
+            {japan !== undefined && (
+              <div className="mt-1 text-xs font-normal text-muted-foreground" title={t("figures.japanStockHint")}>
+                {japan === null
+                  ? t("finances.healthJapanUnknown")
+                  : t("finances.healthJapanStock", { released: usd(japan.released), amount: usd(japan.inStock) })}
+              </div>
+            )}
+          </CardContent>
         </Card>
         <Card>
           <CardHeader className="pb-1"><CardTitle className="text-xs text-muted-foreground">{t("finances.healthSalesNet")}</CardTitle></CardHeader>
@@ -163,6 +205,11 @@ export default function BusinessHealthSection() {
                 bulk: usd(position ? bulkNet : undefined),
               })}
             </div>
+            {japan && (
+              <div className="text-xs font-normal text-muted-foreground" title={t("figures.japanStockHint")}>
+                {t("finances.healthSalesJapan", { amount: usd(bothLegs(japan.stock.net)) })}
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -217,25 +264,37 @@ export default function BusinessHealthSection() {
               <TableHead>{t("finances.healthSegment")}</TableHead>
               <TableHead className="text-right">{t("finances.healthSold")}</TableHead>
               <TableHead className="text-right">{t("finances.healthLanded")}</TableHead>
-              <TableHead className="text-right">{t("finances.healthProfit")}</TableHead>
+              <TableHead className="whitespace-normal text-right align-bottom">{t("finances.healthProfit")}</TableHead>
+              <TableHead className="whitespace-normal text-right align-bottom" title={t("figures.japanStockHint")}>{t("finances.healthJapanStockCol")}</TableHead>
               <TableHead className="text-right">{t("finances.healthRoc")}</TableHead>
               <TableHead className="text-right">{t("finances.healthOnHand")}</TableHead>
             </TableRow></TableHeader>
             <TableBody>
-              {segments.map((s, i) => (
+              {segments.map((s, i) => {
+                const jp = segmentJapan(s);
+                const profit = japan === null ? null : Number(s.realized_profit_usd) - (jp?.japanProfit ?? 0);
+                const cogs = Number(s.cogs_usd) - (jp?.japanCost ?? 0);
+                return (
                 <TableRow key={i}>
                   <TableCell className="text-xs">{s.trip_name ?? t("finances.healthNoTrip")}</TableCell>
                   <TableCell className="text-xs">{s.leg}</TableCell>
                   <TableCell className="text-xs">{s.game === "pokemon" ? s.segment : `${s.game} ${s.segment}`}</TableCell>
                   <TableCell className="text-right tabular-nums text-xs">{s.units_sold}/{s.units}</TableCell>
                   <TableCell className="text-right tabular-nums text-xs">{usd(s.landed_cost_usd)}</TableCell>
-                  <TableCell className="text-right tabular-nums text-xs">{usd(s.realized_profit_usd)}</TableCell>
-                  <TableCell className="text-right tabular-nums text-xs">{pct(s.realized_profit_usd, s.cogs_usd)}</TableCell>
+                  <TableCell className="text-right tabular-nums text-xs">{usd(profit)}</TableCell>
+                  <TableCell className="text-right tabular-nums text-xs text-muted-foreground" title={t("figures.japanStockHint")}>
+                    {jp ? usd(jp.japanProfit) : "-"}
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums text-xs">{profit == null ? "-" : pct(profit, cogs)}</TableCell>
                   <TableCell className="text-right tabular-nums text-xs">{usd(s.on_hand_cost_usd)}</TableCell>
                 </TableRow>
-              ))}
+                );
+              })}
             </TableBody>
           </Table>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {japan === null ? t("finances.healthJapanUnknown") : t("finances.healthSegmentsNote")}
+          </p>
         </CardContent>
       </Card>
 

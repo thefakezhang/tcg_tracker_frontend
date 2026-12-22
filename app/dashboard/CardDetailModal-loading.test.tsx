@@ -390,10 +390,12 @@ describe("CardDetailModal quick-sale feedback", () => {
     expect(mock.bumpInventory).toHaveBeenCalledTimes(outcome === "success" ? 1 : 0);
   });
 
+  // A sale in yen was made in Japan, so the message calls its margin in
+  // Japanese stock, never real profit (backend #3473, japan-stock.ts).
   it.each([
-    { leg: "import", currency: "USD", proceeds: "24.75", fx: 1, gross: 24.75 },
-    { leg: "export", currency: "JPY", proceeds: "2480", fx: 0.0067, gross: 16.62 },
-  ] as const)("preserves the current $currency sale payload and input behavior", async ({ leg, currency, proceeds, fx, gross }) => {
+    { leg: "import", currency: "USD", proceeds: "24.75", fx: 1, gross: 24.75, done: "inventory.sellDone: $7.89" },
+    { leg: "export", currency: "JPY", proceeds: "2480", fx: 0.0067, gross: 16.62, done: "inventory.sellDoneJapan: $7.89" },
+  ] as const)("preserves the current $currency sale payload and input behavior", async ({ leg, currency, proceeds, fx, gross, done }) => {
     mock.sourceLeg = leg;
     const write = holdSale();
     render(modal(a)); await ready(11); await finish(11);
@@ -406,7 +408,7 @@ describe("CardDetailModal quick-sale feedback", () => {
     await waitFor(() => expect(sales()).toHaveLength(1));
     expect(sales()[0][1]).toEqual({ p_game: "pokemon", p_lot_line_id: 1100, p_quantity: 2, p_gross_usd: gross, p_fees_usd: 0, p_sold_at: "2026-11-18", p_orig_currency: currency, p_proceeds_orig: Number(proceeds), p_fx_rate: fx, p_platform_label: "shop #1" });
     await act(async () => { write.resolve(saleResult("success")); });
-    expect(screen.getByRole("status").textContent).toBe("inventory.sellDone: $7.89");
+    expect(screen.getByRole("status").textContent).toBe(done);
     expect(screen.queryByLabelText("inventory.sellProceeds")).toBeNull();
     expect(mock.bumpInventory).toHaveBeenCalledTimes(1);
   });

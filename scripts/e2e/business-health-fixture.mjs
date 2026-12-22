@@ -34,6 +34,11 @@ const NEW_VIEWS = [
 ];
 const CARDS = ["trip-capital-card", "weekly-turnover-card", "old-stock-card", "price-band-card"];
 const VELOCITY_TITLE = { en: "Sales velocity (sold items only)", ja: "販売速度(販売済みのみ)" };
+// The realized margin counts sales made for dollars (#3473), plus the margin
+// sold in Japan released as the trip's Japanese stock sells: $5,014 less the
+// $220 sold in Japan plus the $55 released (a quarter of the trip's import
+// stock sold), with the $165 still in Japanese stock shown apart.
+const REALIZED = { dollars: "$4,849", released: "$55", japan: "$165" };
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -66,7 +71,11 @@ async function serve(route, database) {
   const rows = fixture[relation];
   // .single() asks for one object; .maybeSingle() and a list read ask for rows.
   const wantsObject = (request.headers()["accept"] ?? "").includes("vnd.pgrst.object");
-  const body = wantsObject ? (Array.isArray(rows) ? rows[0] : rows) : (Array.isArray(rows) ? rows : [rows]);
+  // Paged reads (the sales made in Japan, #3473) ask again from an offset
+  // until a page comes back empty.
+  const offset = Number(url.searchParams.get("offset") ?? 0);
+  const list = Array.isArray(rows) ? rows : [rows];
+  const body = wantsObject ? list[0] : (offset > 0 ? [] : list);
   return route.fulfill({ status: 200, headers, body: JSON.stringify(body) });
 }
 
@@ -107,6 +116,15 @@ try {
         await page.getByText(VELOCITY_TITLE[language], { exact: true }).waitFor();
 
         const record = { stage, cards: {}, screenshot: `${viewport.name}-${language}-${database}.png` };
+        // The section reads every view in one round; wait for it to land.
+        await page.getByTestId("health-realized").getByText(REALIZED.dollars, { exact: true }).waitFor();
+        const realized = await page.getByTestId("health-realized").innerText();
+        assert(realized.includes(REALIZED.dollars) && realized.includes(REALIZED.released) && realized.includes(REALIZED.japan), `${stage}: realized margin is not split: ${realized}`);
+        assert(!realized.includes("$5,014"), `${stage}: realized margin still adds the sales made in Japan: ${realized}`);
+        // The export segment row: $70 sold for dollars, $220 in Japanese stock.
+        const segmentRow = (await page.locator("tr", { has: page.getByRole("cell", { name: "export", exact: true }) }).first().innerText()).split(/\s+/).join(" ");
+        assert(segmentRow.includes("$70") && segmentRow.includes("$220") && segmentRow.includes("43.8%"), `${stage}: export segment is not split: ${segmentRow}`);
+        record.realized = realized.split(/\s+/).join(" ");
         if (database === "000729") {
           for (const id of CARDS) {
             const card = page.getByTestId(id);
