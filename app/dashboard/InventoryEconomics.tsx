@@ -25,10 +25,37 @@ import {
 } from "@/components/ui/table";
 import {
   inventoryEconomicsTotals,
+  overheadShareOf,
+  purchaseCostOf,
+  soldOverheadOf,
   type InventoryEconomicsRow,
 } from "./inventory-economics";
 
 const STATUS_FILTERS = ["all", "unsold", "partial", "sold"] as const;
+
+// The last figure of a line: the real profit of its sold copies, or, for a
+// line with nothing sold, the cost its unsold copies carry. A partly sold line
+// shows both.
+function ProfitOrCarries({ row, labelled = false }: { row: InventoryEconomicsRow; labelled?: boolean }) {
+  const { t } = useTranslation();
+  const sold = Number(row.qty_sold) > 0;
+  const onHand = Number(row.qty_remaining) > 0;
+  const profit = Number(row.profit_usd);
+  return (
+    <>
+      {sold && (
+        <span className={`block ${profit < 0 ? "text-destructive" : ""}`} title={t("figures.realProfitHint")}>
+          {labelled || onHand ? `${t("figures.realProfit")} ` : ""}{money(profit)}
+        </span>
+      )}
+      {onHand && (
+        <span className="block text-muted-foreground" title={t("figures.carriesHint")}>
+          {t("figures.carries")} {money(row.on_hand_cost_usd)}
+        </span>
+      )}
+    </>
+  );
+}
 type StatusFilter = (typeof STATUS_FILTERS)[number];
 
 function money(value: number): string {
@@ -69,7 +96,7 @@ export default function InventoryEconomics({
     let query = supabase
       .from("inventory_economics_v")
       .select(
-        "line_key, lot_line_id, lot_id, trip_id, trip_name, leg, acquired_at, finalized_at, game, item_type, card_id, product_id, condition_id, psa_grade, sealed_condition, variant_edition, name, english_name, set_code, card_number, image_url, quantity, qty_remaining, qty_sold, lifecycle_status, direct_purchase_cost_usd, acquisition_cost_alloc_usd, landed_cost_usd, on_hand_cost_usd, gross_usd, sale_expenses_usd, net_proceeds_usd, cogs_usd, profit_usd, allocation_snapshot, finalization_snapshot, sale_activity",
+        "line_key, lot_line_id, lot_id, trip_id, trip_name, leg, acquired_at, finalized_at, game, item_type, card_id, product_id, condition_id, psa_grade, sealed_condition, variant_edition, name, english_name, set_code, card_number, image_url, quantity, qty_remaining, qty_sold, lifecycle_status, direct_purchase_cost_usd, acquisition_cost_alloc_usd, landed_cost_usd, trip_overhead_alloc_usd, shipment_overhead_alloc_usd, on_hand_cost_usd, gross_usd, sale_expenses_usd, net_proceeds_usd, cogs_usd, profit_usd, allocation_snapshot, finalization_snapshot, sale_activity",
       )
       .order("acquired_at", { ascending: false })
       .order("line_key")
@@ -110,13 +137,15 @@ export default function InventoryEconomics({
     [filtered],
   );
 
+  // The three figures, for the filtered lines: purchase cost, overhead share
+  // (trip travel and shipment costs), and the real profit of what sold; the
+  // unsold copies show the cost they carry instead.
   const summary = [
-    ["inventoryEconomics.direct", totals.directPurchaseUsd],
-    ["inventoryEconomics.acquisition", totals.acquisitionCostsUsd],
-    ["inventoryEconomics.landed", totals.landedCostUsd],
-    ["inventoryEconomics.onHand", totals.onHandCostUsd],
-    ["inventoryEconomics.netProceeds", totals.netProceedsUsd],
-    ["inventoryEconomics.profit", totals.realizedProfitUsd],
+    ["figures.purchaseCost", totals.purchaseCostUsd, "figures.purchaseCostHint"],
+    ["figures.overheadShare", totals.overheadShareUsd, "figures.overheadShareHint"],
+    ["figures.carries", totals.onHandCostUsd, "figures.carriesHint"],
+    ["inventoryEconomics.netProceeds", totals.netProceedsUsd, null],
+    ["figures.realProfit", totals.realProfitUsd, "figures.realProfitHint"],
   ] as const;
 
   return (
@@ -130,10 +159,10 @@ export default function InventoryEconomics({
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
-        {summary.map(([key, value]) => (
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
+        {summary.map(([key, value, hint]) => (
           <Card key={key} size="sm">
-            <CardContent className="p-3">
+            <CardContent className="p-3" title={hint ? t(hint) : undefined}>
               <div className="text-[11px] text-muted-foreground">
                 {t(key)}
               </div>
@@ -181,20 +210,17 @@ export default function InventoryEconomics({
             <TableRow>
               <TableHead>{t("trips.item")}</TableHead>
               <TableHead>{t("inventoryEconomics.status")}</TableHead>
-              <TableHead className="text-right">
-                {t("inventoryEconomics.direct")}
+              <TableHead className="text-right" title={t("figures.purchaseCostHint")}>
+                {t("figures.purchaseCost")}
               </TableHead>
-              <TableHead className="text-right">
-                {t("inventoryEconomics.acquisition")}
-              </TableHead>
-              <TableHead className="text-right">
-                {t("inventoryEconomics.landed")}
+              <TableHead className="text-right" title={t("figures.overheadShareHint")}>
+                {t("figures.overheadShare")}
               </TableHead>
               <TableHead className="text-right">
                 {t("inventoryEconomics.netProceeds")}
               </TableHead>
-              <TableHead className="text-right">
-                {t("inventoryEconomics.profit")}
+              <TableHead className="text-right" title={t("inventoryEconomics.profitOrCarriesHint")}>
+                {t("inventoryEconomics.profitOrCarries")}
               </TableHead>
             </TableRow>
           </TableHeader>
@@ -219,23 +245,16 @@ export default function InventoryEconomics({
                 </TableCell>
                 <TableCell>{t(statusKey(row.lifecycle_status))}</TableCell>
                 <TableCell className="text-right tabular-nums">
-                  {money(row.direct_purchase_cost_usd)}
+                  {money(purchaseCostOf(row))}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
-                  {money(row.acquisition_cost_alloc_usd)}
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {money(row.landed_cost_usd)}
+                  {money(overheadShareOf(row))}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {money(row.net_proceeds_usd)}
                 </TableCell>
-                <TableCell
-                  className={`text-right tabular-nums ${
-                    Number(row.profit_usd) < 0 ? "text-destructive" : ""
-                  }`}
-                >
-                  {money(row.profit_usd)}
+                <TableCell className="text-right tabular-nums">
+                  <ProfitOrCarries row={row} />
                 </TableCell>
               </TableRow>
             ))}
@@ -275,10 +294,9 @@ export default function InventoryEconomics({
               </span>
             </span>
             <span className="shrink-0 text-right text-xs tabular-nums">
-              <span className="block">{money(row.landed_cost_usd)}</span>
-              <span className={Number(row.profit_usd) < 0 ? "text-destructive" : "text-muted-foreground"}>
-                {money(row.profit_usd)}
-              </span>
+              <span className="block">{t("figures.purchaseCost")} {money(purchaseCostOf(row))}</span>
+              <span className="block text-muted-foreground">{t("figures.overheadShare")} {money(overheadShareOf(row))}</span>
+              <ProfitOrCarries row={row} labelled />
             </span>
           </button>
         ))}
@@ -353,15 +371,21 @@ export default function InventoryEconomics({
                         {money(selected.acquisition_cost_alloc_usd)}
                       </span>
                       <span aria-hidden="true">=</span>
-                      <span className="font-semibold">
-                        {t("inventoryEconomics.landed")}
+                      <span className="font-semibold" title={t("figures.purchaseCostHint")}>
+                        {t("figures.purchaseCost")}
                       </span>
                       <span className="font-semibold tabular-nums">
-                        {money(selected.landed_cost_usd)}
+                        {money(purchaseCostOf(selected))}
                       </span>
                     </div>
-                    <div className="mt-2 flex justify-between border-t pt-2 text-muted-foreground">
-                      <span>{t("inventoryEconomics.onHandCost")}</span>
+                    <div className="mt-2 flex justify-between border-t pt-2" title={t("figures.overheadShareHint")}>
+                      <span>{t("figures.overheadShare")}</span>
+                      <span className="tabular-nums">
+                        {money(overheadShareOf(selected))}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-muted-foreground" title={t("figures.carriesHint")}>
+                      <span>{t("figures.carries")} ({selected.qty_remaining} {t("inventoryEconomics.onHandQty")})</span>
                       <span className="tabular-nums">
                         {money(selected.on_hand_cost_usd)}
                       </span>
@@ -393,13 +417,18 @@ export default function InventoryEconomics({
                         {money(selected.net_proceeds_usd)}
                       </span>
                       <span aria-hidden="true">-</span>
-                      <span>{t("inventoryEconomics.cogs")}</span>
+                      <span>{t("inventoryEconomics.soldPurchaseCost")}</span>
                       <span className="tabular-nums">
-                        {money(selected.cogs_usd)}
+                        {money(Number(selected.cogs_usd) - soldOverheadOf(selected))}
+                      </span>
+                      <span aria-hidden="true">-</span>
+                      <span>{t("inventoryEconomics.soldOverheadShare")}</span>
+                      <span className="tabular-nums">
+                        {money(soldOverheadOf(selected))}
                       </span>
                       <span aria-hidden="true">=</span>
-                      <span className="font-semibold">
-                        {t("inventoryEconomics.profit")}
+                      <span className="font-semibold" title={t("figures.realProfitHint")}>
+                        {t("figures.realProfit")}
                       </span>
                       <span className={`font-semibold tabular-nums ${
                         Number(selected.profit_usd) < 0
@@ -432,8 +461,8 @@ export default function InventoryEconomics({
                         >
                           <div className="flex justify-between">
                             <span>{activity.sold_at} · ×{activity.quantity}</span>
-                            <span className="tabular-nums">
-                              {money(activity.profit_usd)}
+                            <span className="tabular-nums" title={t("inventoryEconomics.afterPurchaseCostHint")}>
+                              {t("inventoryEconomics.afterPurchaseCost")} {money(activity.profit_usd)}
                             </span>
                           </div>
                           <div className="mt-1 text-muted-foreground">
@@ -441,7 +470,7 @@ export default function InventoryEconomics({
                             {" · "}
                             {t("inventoryEconomics.saleExpenses")} {money(activity.expenses_usd)}
                             {" · "}
-                            {t("inventoryEconomics.cogs")} {money(activity.cogs_usd)}
+                            {t("figures.purchaseCost")} {money(activity.cogs_usd)}
                           </div>
                         </div>
                       ))}

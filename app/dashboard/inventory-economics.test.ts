@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   inventoryEconomicsTotals,
+  overheadShareOf,
+  purchaseCostOf,
+  soldOverheadOf,
   type InventoryEconomicsRow,
 } from "./inventory-economics";
 
@@ -36,6 +39,8 @@ function row(
     direct_purchase_cost_usd: 10,
     acquisition_cost_alloc_usd: 2,
     landed_cost_usd: 12,
+    trip_overhead_alloc_usd: 0,
+    shipment_overhead_alloc_usd: 0,
     on_hand_cost_usd: 6,
     gross_usd: 20,
     sale_expenses_usd: 3,
@@ -50,7 +55,7 @@ function row(
 }
 
 describe("inventory economics totals", () => {
-  it("keeps direct, acquisition, landed, on-hand, and realized values distinct", () => {
+  it("keeps direct, acquisition, purchase cost, overhead, on-hand, and real profit distinct", () => {
     expect(inventoryEconomicsTotals([
       row({}),
       row({
@@ -65,10 +70,33 @@ describe("inventory economics totals", () => {
     ])).toEqual({
       directPurchaseUsd: 15,
       acquisitionCostsUsd: 1,
-      landedCostUsd: 16,
+      purchaseCostUsd: 16,
+      overheadShareUsd: 0,
       onHandCostUsd: 6,
       netProceedsUsd: 25,
-      realizedProfitUsd: 15,
+      realProfitUsd: 15,
     });
+  });
+});
+
+// Invented figures: a line of 4 copies with $40 purchase cost and $6 of
+// overhead (trip $5, shipment $1), 1 sold.
+describe("the three figures of a line", () => {
+  const line = row({
+    quantity: 4, qty_sold: 1, qty_remaining: 3, direct_purchase_cost_usd: 38, acquisition_cost_alloc_usd: 2,
+    landed_cost_usd: 46, trip_overhead_alloc_usd: 5, shipment_overhead_alloc_usd: 1,
+  });
+  it("takes the overhead share back out of the view's landed cost", () => {
+    expect(overheadShareOf(line)).toBe(6);
+    expect(purchaseCostOf(line)).toBe(40);
+  });
+  it("spreads the overhead share over the copies sold as the view does", () => {
+    expect(soldOverheadOf(line)).toBe(1.5);
+    expect(soldOverheadOf(row({ quantity: 3, qty_sold: 1, trip_overhead_alloc_usd: 1, shipment_overhead_alloc_usd: 0 }))).toBe(0.33);
+  });
+  it("totals the purchase cost and the overhead share apart", () => {
+    const totals = inventoryEconomicsTotals([line, row({ line_key: "pokemon:2" })]);
+    expect(totals.purchaseCostUsd).toBe(52);
+    expect(totals.overheadShareUsd).toBe(6);
   });
 });

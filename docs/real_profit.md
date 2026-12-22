@@ -1,0 +1,55 @@
+# Purchase cost, overhead share and real profit
+
+Every card and sale view shows three figures side by side (backend issue #3464):
+
+| figure | what it is | source |
+|---|---|---|
+| **Purchase cost** | what the copies cost to buy, with their lot's shipping, tax and fees | a sale: `sales_ledger_v.cogs_usd`; a line: `allocated_cost_usd`, or `inventory_economics_v.landed_cost_usd` less the overhead share |
+| **Overhead share** | the copies' part of their trip's travel (airfare, lodging, food and other trip expenses) and of the costs of the partner shipments that carried them, spread over a pool's lines by cost | a sale: `sales_ledger_trip_overhead_v.overhead_alloc_usd`; a line: `trip_overhead_alloc_usd + shipment_overhead_alloc_usd`, or `landed_overhead_alloc_v` |
+| **Real profit** | net sale (gross less selling fees) minus the purchase cost and the overhead share | a sale: `margin_usd - overhead_alloc_usd`; a line: `inventory_economics_v.profit_usd` |
+
+A card that has not sold shows the cost it **carries** instead of a profit: its purchase cost plus its overhead share (`inventory_economics_v.on_hand_cost_usd`, `inventory_holdings_v.total_cost_usd`).
+
+The operator asked for it on 2026-12-21: "i want to know how much the purchase cost of cards are, but when im calculating profit from a card I also need to know what portion of travel expenses it is shouldering so I can actually calculate my real profit".
+
+## The books do not change
+
+The overhead share is a management figure.
+The books still expense trip travel and shipment costs when they are paid, so COGS, the general ledger and every statement leave it out.
+It moves when trip costs are entered or more of a trip's lots are finalized.
+Every figure here was already in the backend views (migrations 000710 and 000723); there is no migration.
+
+## Where it shows
+
+| screen | purchase cost | overhead share | real profit or carries |
+|---|---|---|---|
+| trip Sales tab, All sales | per sale, per lot sale and in the total | per sale, per lot sale and in the total | per sale, with its share of gross; sortable on the trip tab |
+| lot lines (`LotManager`) | the line, per unit, and the lot total | the line, per unit, and the lot total | sold copies: real profit; unsold copies: what they carry |
+| Inventory | each holding's copies on hand, and the total | the same | what the copies carry, and per copy |
+| Inventory economics | per line and in the summary; the cost bridge | per line and in the summary | per line, and in the realized bridge as net proceeds less the sold copies' purchase cost and overhead share |
+| card detail | per source lot and as an average | per source lot and as an average | what the copies on hand carry; after a sale from the card, its real profit |
+| trips overview | | each trip's travel still on its unsold cards | |
+
+Labels always name the stage, and never say a bare "profit".
+In the sale history a figure whose overhead share could not be read shows the share as `*` and the profit after purchase cost only, marked `*`, with a title saying so; it is never passed off as the real profit.
+On Inventory, a holding with no ROI lines to split it shows only what it carries.
+
+## Notes on the arithmetic
+
+- `inventory_economics_v.landed_cost_usd` already includes the overhead share, so a line's purchase cost is landed cost less the share; on cloud on 2026-12-21 that equals `direct_purchase_cost_usd + acquisition_cost_alloc_usd` on every line.
+- A line's share spreads over all its copies. A sale's share is `round(share * copies sold / quantity, 2)`, which is what `sales_ledger_trip_overhead_v` and the card detail's post-sale message use.
+- Inventory takes a holding's purchase cost from its ROI lines (`inventory_theoretical_roi_v`, which costs copies at purchase cost alone) and its overhead share as what it carries less that, so the two add up to what it carries exactly.
+
+## Verification
+
+- `sale-trip-overhead.test.ts`, `inventory-economics.test.ts`, `SalesView-real-profit.test.tsx`, `SalesTab-real-profit.test.tsx`, the lot line overhead test in `LotManager.test.tsx` and the card detail sale feedback in `CardDetailModal-loading.test.tsx`.
+- `npm run test:e2e:real-profit` renders the trips overview, All sales, Inventory economics and Inventory on `/e2e/real-profit` from invented fixture data and checks the three figures at phone and desktop width, in English and Japanese, with full-page screenshots.
+
+## Goals
+
+- See each card's purchase cost and the overhead it shoulders separately, and the real profit after both.
+
+## Non-goals
+
+- No change to COGS, the general ledger, any statement, or any past figure.
+- No capitalization of travel or shipment costs (that was #3353, closed).

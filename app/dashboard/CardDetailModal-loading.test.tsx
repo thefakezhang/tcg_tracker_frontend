@@ -18,7 +18,7 @@ const mock = vi.hoisted(() => ({
   rpc: vi.fn(),
   rates: vi.fn(), locations: vi.fn(), conditions: vi.fn(), refresh: vi.fn(),
 }));
-vi.mock("@/lib/i18n", () => ({ useTranslation: () => ({ t: (key: string, params?: Record<string, unknown>) => key === "inventory.sellDone" ? `${key}: ${params?.margin}` : key }) }));
+vi.mock("@/lib/i18n", () => ({ useTranslation: () => ({ t: (key: string, params?: Record<string, unknown>) => key === "inventory.sellDone" ? `${key}: ${params?.profit}` : key }) }));
 vi.mock("./LanguageContext", () => ({ useLanguage: () => ({ language: "en" }) }));
 vi.mock("./GameContext", () => ({ useGame: () => ({ activeGame: mock.game }) }));
 vi.mock("./CurrencyContext", () => ({ useCurrency: () => ({ displayCurrency: "none", convertPrice: (price: number) => ({ price, symbol: "$" }) }) }));
@@ -80,7 +80,9 @@ const a = card(11), b = card(22);
 function modal(row = a, open = true) { return <CardDetailModal card={row} open={open} onClose={vi.fn()} />; }
 function pending(id: number) { return mock.reads.filter((read) => read.cardId === String(id) && !read.done); }
 async function ready(id: number) {
-  await waitFor(() => expect(pending(id)).toHaveLength(mock.game === "pokemon" ? 9 : 6));
+  // Owned reads per card: the listings, holdings, incoming count, source lots,
+  // purchases, ROI lines and overhead shares, plus the Pokemon-only ones.
+  await waitFor(() => expect(pending(id)).toHaveLength(mock.game === "pokemon" ? 10 : 7));
 }
 async function finish(id: number, locationId = 1, heldQty = id) {
   await act(async () => {

@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useTranslation } from "@/lib/i18n";
 import { useTrips } from "./TripContext";
 import { formatUsd, formatUsdWhole } from "@/lib/money";
+import { selectAll } from "@/lib/supabase/select-all";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
@@ -65,11 +66,41 @@ function Stat({ label, value, sub, valueClassName }: { label: string; value: str
   );
 }
 
+// Per trip, the part of its travel its cards still in stock shoulder: each
+// finalized line's travel share (inventory_economics_v, backend 000710, 000723)
+// spread over its copies, for the copies on hand. A line's share follows its
+// lot's trip. The trip's net already subtracts all of its travel; this says how
+// much of that rides on cards not sold yet. Null when the read fails, so the
+// column stays out rather than showing a wrong zero.
+async function fetchTravelOnUnsold(): Promise<Map<number, number> | null> {
+  const supabase = createClient();
+  try {
+    const rows = await selectAll<{ line_key: string; trip_id: number | null; trip_overhead_alloc_usd: number; qty_remaining: number; quantity: number }>(
+      () => supabase.from("inventory_economics_v")
+        .select("line_key, trip_id, trip_overhead_alloc_usd, qty_remaining, quantity")
+        .not("trip_id", "is", null)
+        .gt("qty_remaining", 0)
+        .gt("trip_overhead_alloc_usd", 0),
+      ["line_key"],
+    );
+    const byTrip = new Map<number, number>();
+    for (const r of rows) {
+      if (r.trip_id == null || Number(r.quantity) <= 0) continue;
+      const share = Math.round((Number(r.trip_overhead_alloc_usd) * Number(r.qty_remaining) / Number(r.quantity)) * 100) / 100;
+      byTrip.set(r.trip_id, Math.round(((byTrip.get(r.trip_id) ?? 0) + share) * 100) / 100);
+    }
+    return byTrip;
+  } catch {
+    return null;
+  }
+}
+
 export default function TripsOverview() {
   const { t } = useTranslation();
   const { setActiveTripId } = useTrips();
   const [rows, setRows] = useState<OverviewRow[]>([]);
   const [pos, setPos] = useState<Position | null>(null);
+  const [travelUnsold, setTravelUnsold] = useState<Map<number, number> | null>(null);
 
   const fetchRows = useCallback(async () => {
     const supabase = createClient();
@@ -77,7 +108,9 @@ export default function TripsOverview() {
       .from("trips_overview_v")
       .select("trip_id, name, status, export_revenue_usd, export_profit_usd, import_realized_margin_usd, expenses_usd, realized_net_usd, roi_pct");
     setRows((data as OverviewRow[]) ?? []);
-    setPos(await fetchPosition());
+    const [position, travel] = await Promise.all([fetchPosition(), fetchTravelOnUnsold()]);
+    setPos(position);
+    setTravelUnsold(travel);
   }, []);
 
   useEffect(() => { fetchRows(); }, [fetchRows]);
@@ -111,6 +144,9 @@ export default function TripsOverview() {
             <TableHead className="text-right">{t("trips.colExportProfit")}</TableHead>
             <TableHead className="text-right">{t("trips.colImportMargin")}</TableHead>
             <TableHead className="text-right">{t("trips.colExpenses")}</TableHead>
+            {travelUnsold && (
+              <TableHead className="text-right" title={t("trips.colTravelUnsoldHint")}>{t("trips.colTravelUnsold")}</TableHead>
+            )}
             <TableHead className="text-right">{t("trips.colNet")}</TableHead>
             <TableHead className="text-right">{t("trips.colRoi")}</TableHead>
           </TableRow>
@@ -127,6 +163,11 @@ export default function TripsOverview() {
               <TableCell className="text-right">{formatUsd(Number(r.export_profit_usd))}</TableCell>
               <TableCell className="text-right">{formatUsd(Number(r.import_realized_margin_usd))}</TableCell>
               <TableCell className="text-right">{formatUsd(Number(r.expenses_usd))}</TableCell>
+              {travelUnsold && (
+                <TableCell className="text-right text-muted-foreground" title={t("trips.colTravelUnsoldHint")}>
+                  {formatUsd(travelUnsold.get(r.trip_id) ?? 0)}
+                </TableCell>
+              )}
               <TableCell className={`text-right ${r.realized_net_usd < 0 ? "text-destructive" : ""}`}>
                 {formatUsd(Number(r.realized_net_usd))}
               </TableCell>
@@ -134,7 +175,7 @@ export default function TripsOverview() {
             </TableRow>
           ))}
           {rows.length === 0 && (
-            <TableRow><TableCell colSpan={7} className="text-muted-foreground">{t("trips.noTrips")}</TableCell></TableRow>
+            <TableRow><TableCell colSpan={travelUnsold ? 8 : 7} className="text-muted-foreground">{t("trips.noTrips")}</TableCell></TableRow>
           )}
         </TableBody>
       </Table>

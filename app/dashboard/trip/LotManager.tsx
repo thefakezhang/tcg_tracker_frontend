@@ -51,7 +51,6 @@ import {
   type RoiLine, type RoiSummary,
 } from "../theoretical-roi";
 import TheoreticalRoiSummary from "../TheoreticalRoiSummary";
-import FullyLoadedCostLabel from "./FullyLoadedCostLabel";
 import ConsignmentControl from "./ConsignmentControl";
 import { type InventoryEconomicsRow } from "../inventory-economics";
 import { useTrips } from "../TripContext";
@@ -155,11 +154,11 @@ interface LotLine {
   allocated_cost_usd: number;
   // FIFO copies still on hand for this line; null on a draft (un-finalized) lot.
   qty_remaining?: number | null;
-  // Fully-loaded landed cost: this line's landed cost plus its share of the
-  // trip's overhead (flights/lodging/food), spread by value across the trip's
-  // JP items. Present only for finalized JP lines; see trip_overhead_alloc_v.
+  // The line's overhead share: its part of the trip's travel and of the costs
+  // of the shipments that carried it (landed_overhead_alloc_v). Present only
+  // for finalized lines in a trip or shipment pool. The purchase cost beside
+  // it is allocated_cost_usd.
   overheadAllocUsd?: number;
-  loadedCostUsd?: number;
   regionalName: string;
   englishName: string | null;
   setCode: string;
@@ -530,23 +529,17 @@ export default function LotManager(props: LotManagerProps) {
         out.push(mapSealedLotLine(r, SEALED_TABLE, p));
       }
     }
-    // Fully-loaded landed cost: attach each line's share of the trip's overhead
-    // (flights/lodging/food, spread by value across the trip's JP items). The
-    // view only returns finalized JP lines, so non-JP or draft lots get nothing
-    // and the loaded figure simply doesn't render. Keyed by (game, line_id)
-    // because line_id is only unique within its own table.
-    // Since backend 000723 the view has one row per line AND trip: a line
-    // bought on one trip and hand-carried home on another trip's shipment is
-    // in both pools. Its share is the sum of its rows (landed_overhead_alloc_v
-    // sums them the same way), and its loaded cost is its landed cost plus
-    // that sum, never the sum of the rows' loaded costs, which would count the
-    // landed cost twice.
-    const ovh = await selectAll<{ game: string; line_id: number; trip_id: number; overhead_alloc_usd: number }>(
+    // Overhead share: attach each line's part of its trip's travel and of the
+    // shipments that carried it. landed_overhead_alloc_v (backend 000723) has
+    // one row per line in any pool, already summed over pools; lines in no
+    // pool (US buys, drafts) get nothing and show no share. Keyed by
+    // (game, line_id) because line_id is only unique within its own table.
+    const ovh = await selectAll<{ game: string; line_id: number; overhead_alloc_usd: number }>(
       () => lotQuery(signal, () => supabase
-        .from("trip_overhead_alloc_v")
-        .select("game, line_id, trip_id, overhead_alloc_usd")
+        .from("landed_overhead_alloc_v")
+        .select("game, line_id, overhead_alloc_usd")
         .eq("lot_id", lotId)),
-      ["game", "line_id", "trip_id"],
+      ["game", "line_id"],
     );
     if (ovh.length) {
       const tableToGame: Record<string, string> = {
@@ -554,17 +547,10 @@ export default function LotManager(props: LotManagerProps) {
         mtg_lot_lines: "mtg",
         pokemon_sealed_lot_lines: "pokemon_sealed",
       };
-      const ovhMap = new Map<string, number>();
-      for (const o of ovh) {
-        const key = `${o.game}:${o.line_id}`;
-        ovhMap.set(key, (ovhMap.get(key) ?? 0) + Number(o.overhead_alloc_usd));
-      }
+      const ovhMap = new Map(ovh.map((o) => [`${o.game}:${o.line_id}`, Number(o.overhead_alloc_usd)]));
       for (const ln of out) {
         const overhead = ovhMap.get(`${tableToGame[ln.table] ?? ln.table}:${ln.line_id}`);
-        if (overhead != null) {
-          ln.overheadAllocUsd = Math.round(overhead * 100) / 100;
-          ln.loadedCostUsd = Math.round((Number(ln.allocated_cost_usd) + overhead) * 100) / 100;
-        }
+        if (overhead != null) ln.overheadAllocUsd = Math.round(overhead * 100) / 100;
       }
     }
     // Fetched alongside the lines (not in its own effect) so a sale that moves
@@ -576,7 +562,7 @@ export default function LotManager(props: LotManagerProps) {
     // figures a render behind the quantities they came from.
     const econRows = await selectAll<InventoryEconomicsRow>(
       () => lotQuery(signal, () => supabase.from("inventory_economics_v").select(
-        "line_key, lot_line_id, qty_sold, lifecycle_status, gross_usd, net_proceeds_usd, cogs_usd, profit_usd",
+        "line_key, lot_line_id, quantity, qty_remaining, qty_sold, lifecycle_status, gross_usd, net_proceeds_usd, cogs_usd, profit_usd, on_hand_cost_usd",
       ).eq("lot_id", lotId)),
       ["line_key"],
     );
@@ -671,11 +657,9 @@ export default function LotManager(props: LotManagerProps) {
   const landedLotUsd = Number(lot?.total_cost_usd ?? 0) + acquisitionCostUsd;
   const totalUnits = lines.reduce((sum, l) => sum + Number(l.quantity), 0);
   const landedPerUnitUsd = totalUnits > 0 ? landedLotUsd / totalUnits : null;
-  // Trip overhead loaded onto this lot's lines (0 until finalize, and always 0
-  // for a US lot). When present, the lot's fully-loaded cost = landed + that.
-  const lotOverheadUsd = lines.reduce((sum, l) => sum + Number(l.overheadAllocUsd ?? 0), 0);
-  const lotLoadedUsd = landedLotUsd + lotOverheadUsd;
-  const loadedPerUnitUsd = totalUnits > 0 && lotOverheadUsd > 0 ? lotLoadedUsd / totalUnits : null;
+  // The overhead share of this lot's lines (0 until finalize, and always 0 for
+  // a US lot): their part of the trip's travel and of their shipments' costs.
+  const lotOverheadUsd = Math.round(lines.reduce((sum, l) => sum + Number(l.overheadAllocUsd ?? 0), 0) * 100) / 100;
   // Theoretical ROI, same numbers at three grains. The per-line map is keyed by
   // (game, line_id) because line_id is only unique within its own table.
   const roiByLine = new Map(lotRoiLines.map((r) => [r.line_key, r]));
@@ -737,15 +721,19 @@ export default function LotManager(props: LotManagerProps) {
   };
   const canSell = (ln: LotLine) => !!lot?.lines_imported && ln.qty_remaining != null && ln.qty_remaining > 0;
 
-  // Realized sale for a finalized line: what it actually sold for and the margin.
-  // Distinct from lineRoi (theoretical mark-to-market on the UNSOLD copies).
-  const lineRealized = (ln: LotLine): InventoryEconomicsRow | null => {
-    const row = econByLine.get(roiLineKeyFromTable(ln.table, ln.line_id));
-    return row && Number(row.qty_sold) > 0 ? row : null;
-  };
+  // Realized sale for a finalized line: what its sold copies sold for and the
+  // real profit after their purchase cost and overhead share
+  // (inventory_economics_v.profit_usd), and what its unsold copies carry
+  // (on_hand_cost_usd: purchase cost plus overhead share). Distinct from
+  // lineRoi (theoretical mark-to-market on the UNSOLD copies).
+  const lineEconomics = (ln: LotLine): InventoryEconomicsRow | null =>
+    econByLine.get(roiLineKeyFromTable(ln.table, ln.line_id)) ?? null;
   const renderRealized = (ln: LotLine) => {
-    const r = lineRealized(ln);
+    const r = lineEconomics(ln);
     if (!r) return null;
+    const sold = Number(r.qty_sold) > 0;
+    const unsold = Number(r.qty_remaining) > 0 && Number(r.qty_sold) > 0;
+    if (!sold) return null;
     const gross = Number(r.gross_usd);
     const profit = Number(r.profit_usd);
     const marginPct = gross > 0 ? (profit / gross) * 100 : null;
@@ -753,10 +741,48 @@ export default function LotManager(props: LotManagerProps) {
       <div className="text-[11px] text-muted-foreground">
         {t("trips.soldFor")}: <span className="tabular-nums text-foreground">{formatUsd(gross)}</span>
         {" · "}
+        <span title={t("figures.realProfitHint")}>{t("figures.realProfit")}</span>{" "}
         <span className={`tabular-nums ${profit >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
           {profit >= 0 ? "+" : ""}{formatUsd(profit)}{marginPct != null ? ` (${marginPct.toFixed(0)}%)` : ""}
         </span>
+        {unsold && (
+          <>
+            {" · "}
+            <span title={t("figures.carriesHint")}>{t("figures.carries")} {formatUsd(Number(r.on_hand_cost_usd))}</span>
+          </>
+        )}
       </div>
+    );
+  };
+  // Purchase cost, then the overhead share, then (for a line with copies still
+  // on hand and none sold) what those copies carry.
+  const renderLineCost = (ln: LotLine) => {
+    const overhead = Number(ln.overheadAllocUsd ?? 0);
+    const econ = lineEconomics(ln);
+    const carries = econ && Number(econ.qty_remaining) > 0 && Number(econ.qty_sold) === 0 && overhead !== 0
+      ? Number(econ.on_hand_cost_usd) : null;
+    return (
+      <>
+        <div title={t("figures.purchaseCostHint")}>
+          {formatUsd(Number(ln.allocated_cost_usd))}
+        </div>
+        {ln.quantity > 1 && (
+          <div className="text-xs text-muted-foreground">
+            {formatUsd(Number(ln.allocated_cost_usd) / ln.quantity)} {t("trips.landedCostPerUnit")}
+          </div>
+        )}
+        {overhead !== 0 && (
+          <div className="text-xs text-muted-foreground" title={t("figures.overheadShareHint")}>
+            {t("figures.overheadShare")} {formatUsd(overhead)}
+            {ln.quantity > 1 && <> · {formatUsd(overhead / ln.quantity)} {t("trips.landedCostPerUnit")}</>}
+          </div>
+        )}
+        {carries != null && (
+          <div className="text-xs text-muted-foreground" title={t("figures.carriesHint")}>
+            {t("figures.carries")} {formatUsd(carries)}
+          </div>
+        )}
+      </>
     );
   };
 
@@ -1218,19 +1244,17 @@ export default function LotManager(props: LotManagerProps) {
                 {" · "}
                 {t("trips.acquisitionCosts")} {formatUsd(acquisitionCostUsd)}
                 {" · "}
-                {t("trips.landedCost")} {formatUsd(landedLotUsd)}
+                <span title={t("figures.purchaseCostHint")}>{t("figures.purchaseCost")} {formatUsd(landedLotUsd)}</span>
                 {landedPerUnitUsd != null && (
                   <>
                     {" · "}
                     {formatUsd(landedPerUnitUsd)} {t("trips.landedCostPerUnit")}
                   </>
                 )}
-                {loadedPerUnitUsd != null && (
+                {lotOverheadUsd !== 0 && (
                   <>
                     {" · "}
-                    <FullyLoadedCostLabel /> {formatUsd(lotLoadedUsd)}
-                    {" · "}
-                    {formatUsd(loadedPerUnitUsd)} {t("trips.landedCostPerUnit")}
+                    <span title={t("figures.overheadShareHint")}>{t("figures.overheadShare")} {formatUsd(lotOverheadUsd)}</span>
                   </>
                 )}
               </div>
@@ -1609,7 +1633,7 @@ export default function LotManager(props: LotManagerProps) {
                       <span>×{ln.quantity}</span>
                       <span className="text-right font-medium">
                         {lot.lines_imported
-                          ? `${t("trips.landedCost")} ${formatUsd(Number(ln.allocated_cost_usd))}`
+                          ? <span title={t("figures.purchaseCostHint")}>{`${t("figures.purchaseCost")} ${formatUsd(Number(ln.allocated_cost_usd))}`}</span>
                           : (ln.price_override_usd != null
                               ? `${toNative(ln.price_override_usd)} ${lotCcy}`
                               : "-")}
@@ -1620,6 +1644,11 @@ export default function LotManager(props: LotManagerProps) {
                         {formatUsd(Number(ln.direct_purchase_cost_usd))}
                         {" + "}
                         {formatUsd(Number(ln.acquisition_cost_alloc_usd))}
+                      </div>
+                    )}
+                    {lot.lines_imported && Number(ln.overheadAllocUsd ?? 0) !== 0 && (
+                      <div className="text-right text-[11px] tabular-nums text-muted-foreground" title={t("figures.overheadShareHint")}>
+                        {t("figures.overheadShare")} {formatUsd(Number(ln.overheadAllocUsd))}
                       </div>
                     )}
                     {lot.lines_imported && lineSold(ln) && (
@@ -1666,7 +1695,7 @@ export default function LotManager(props: LotManagerProps) {
                   <>
                     <TableHead className="w-28">{t("trips.directPurchase")}</TableHead>
                     <TableHead className="w-28">{t("trips.acquisitionCosts")}</TableHead>
-                    <TableHead className="w-28">{t("trips.landedCost")}</TableHead>
+                    <TableHead className="w-28" title={t("figures.purchaseCostHint")}>{t("figures.purchaseCost")}</TableHead>
                     <TableHead className="w-32">{t("roi.theoretical")}</TableHead>
                   </>
                 )}
@@ -1788,22 +1817,7 @@ export default function LotManager(props: LotManagerProps) {
                     <>
                       <TableCell>{formatUsd(Number(ln.direct_purchase_cost_usd))}</TableCell>
                       <TableCell>{formatUsd(Number(ln.acquisition_cost_alloc_usd))}</TableCell>
-                      <TableCell>
-                        {formatUsd(Number(ln.allocated_cost_usd))}
-                        {ln.quantity > 1 && (
-                          <div className="text-xs text-muted-foreground">
-                            {formatUsd(Number(ln.allocated_cost_usd) / ln.quantity)} {t("trips.landedCostPerUnit")}
-                          </div>
-                        )}
-                        {ln.loadedCostUsd != null && Number(ln.overheadAllocUsd ?? 0) > 0 && (
-                          <div className="text-xs text-muted-foreground">
-                            <FullyLoadedCostLabel /> {formatUsd(Number(ln.loadedCostUsd))}
-                            {ln.quantity > 1 && (
-                              <> · {formatUsd(Number(ln.loadedCostUsd) / ln.quantity)} {t("trips.landedCostPerUnit")}</>
-                            )}
-                          </div>
-                        )}
-                      </TableCell>
+                      <TableCell>{renderLineCost(ln)}</TableCell>
                       {/* Card level: this line's unsold copies, marked to the
                           best bid in the leg's exit market. */}
                       <TableCell>{renderLineRoi(ln)}</TableCell>

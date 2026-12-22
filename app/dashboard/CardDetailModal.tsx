@@ -177,7 +177,12 @@ interface SourceRow {
   leg: string;
   tripName: string | null;
   qtyOnHand: number;
+  /** Purchase cost per copy: purchase plus the lot's shipping, tax and fees. */
   unitCostUsd: number;
+  /** The line's whole overhead share (trip travel and shipment costs) and its
+   * quantity, so a sale's share is spread exactly as the backend spreads it. */
+  overheadUsd: number;
+  quantity: number;
   consigned: number;
   // Theoretical exit for THIS lot's remaining copies (null when the line has no
   // exit quote, or on the export leg, which is deliberately unvalued).
@@ -229,7 +234,7 @@ interface SaleFeedback {
   identity: SaleOpeningIdentity;
   lineId: number | null;
   error: string | null;
-  done: { marginUsd: number } | null;
+  done: { profitUsd: number; costUsd: number; overheadUsd: number } | null;
 }
 
 interface CardDetails {
@@ -413,7 +418,7 @@ export default function CardDetailModal({
 
     async function fetchListings() {
       const supabase = createClient();
-      const [{ data: raw, error: rawError }, rates, locations, conditionsData, held, ownedCounts, srcLots, obs, purch, roi, tcgplayer, tcgSalesRes] =
+      const [{ data: raw, error: rawError }, rates, locations, conditionsData, held, ownedCounts, srcLots, obs, purch, roi, tcgplayer, tcgSalesRes, overhead] =
         await Promise.all([
           supabase
             .from(LISTINGS_TABLE_MAP[activeGame])
@@ -493,6 +498,14 @@ export default function CardDetailModal({
                 .order("bucket_date", { ascending: false })
                 .abortSignal(controller.signal)
             : Promise.resolve({ data: null, error: null }),
+          // Each source line's overhead share: its part of the trip's travel
+          // and of the shipments that carried it (backend 000710, 000723).
+          supabase
+            .from("inventory_economics_v")
+            .select("lot_line_id, trip_overhead_alloc_usd, shipment_overhead_alloc_usd")
+            .eq("game", activeGame)
+            .eq("card_id", card!.card.card_id)
+            .abortSignal(controller.signal),
         ]);
 
       if (cancelled || committedLoad.current !== loadIdentity) return;
@@ -535,6 +548,13 @@ export default function CardDetailModal({
           priced: r.priced === true,
         });
       }
+      const overheadByLineId = new Map<number, number>();
+      for (const r of ((overhead.data as Record<string, unknown>[] | null) ?? [])) {
+        overheadByLineId.set(
+          Number(r.lot_line_id),
+          Number(r.trip_overhead_alloc_usd ?? 0) + Number(r.shipment_overhead_alloc_usd ?? 0),
+        );
+      }
       const sourceRows = (((srcLots.data as Record<string, unknown>[] | null) ?? []).map((r) => {
         const lot = r.acquisition_lots as { shop_label: string | null; acquired_at: string | null; leg: string; trips: { name: string | null } | null } | null;
         const qty = Number(r.quantity) || 1;
@@ -548,6 +568,8 @@ export default function CardDetailModal({
           tripName: lot?.trips?.name ?? null,
           qtyOnHand,
           unitCostUsd: Number(r.allocated_cost_usd) / qty,
+          overheadUsd: overheadByLineId.get(Number(r.line_id)) ?? 0,
+          quantity: qty,
           consigned: Math.max(0, Math.min(Number(r.consigned_qty) || 0, qtyOnHand)),
           exitGrossUsd: hit?.priced ? hit.exit_gross_usd : null,
           exitNetUsd: hit?.priced ? hit.exit_net_usd : null,
@@ -973,17 +995,28 @@ export default function CardDetailModal({
             // The successful write changed inventory even if its opening closed.
             bumpOwnedInventory();
             if (committedOpening.current !== openingIdentity) return;
-            const row = (Array.isArray(data) ? data[0] : data) as { margin_usd?: number } | null;
+            const row = (Array.isArray(data) ? data[0] : data) as { margin_usd?: number; cogs_usd?: number } | null;
+            // The sale's overhead share, spread over the line's copies the way
+            // sales_ledger_trip_overhead_v spreads it, and the real profit after it.
+            const share = Math.round((s.overheadUsd * qty / s.quantity) * 100) / 100;
+            const margin = Number(row?.margin_usd ?? 0);
             setSaleFeedback({
               identity: openingIdentity,
               lineId: null,
               error: null,
-              done: { marginUsd: Number(row?.margin_usd ?? 0) },
+              done: {
+                profitUsd: Math.round((margin - share) * 100) / 100,
+                costUsd: Number(row?.cogs_usd ?? 0),
+                overheadUsd: share,
+              },
             });
           };
           const onHand = sourceRows.reduce((s, r) => s + r.qtyOnHand, 0);
           const basis = sourceRows.reduce((s, r) => s + r.qtyOnHand * r.unitCostUsd, 0);
           const avg = onHand > 0 ? basis / onHand : 0;
+          // The overhead share the copies on hand shoulder, and what they carry.
+          const overheadOnHand = sourceRows.reduce((s, r) => s + (r.overheadUsd * r.qtyOnHand) / r.quantity, 0);
+          const avgOverhead = onHand > 0 ? overheadOnHand / onHand : 0;
           // Card level: only the priced lots go into the ratio, and the footer
           // says how many those were, so a partly-quoted card can't read as a
           // whole-card return.
@@ -1006,7 +1039,12 @@ export default function CardDetailModal({
                       {s.leg ? ` · ${s.leg}` : ""}{s.tripName ? ` · ${s.tripName}` : ""}
                     </span>
                     <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
-                      <span>{s.qtyOnHand}× · {formatUsd(s.unitCostUsd)}/ea</span>
+                      <span title={t("figures.purchaseCostHint")}>{s.qtyOnHand}× · {t("figures.purchaseCost")} {formatUsd(s.unitCostUsd)}/ea</span>
+                      {s.overheadUsd !== 0 && (
+                        <span className="text-muted-foreground" title={t("figures.overheadShareHint")}>
+                          {t("figures.overheadShare")} {formatUsd(s.overheadUsd / s.quantity)}/ea
+                        </span>
+                      )}
                       {s.roiPct != null && (
                         <span className={roiToneClass(s.roiPct)} title={t("roi.theoretical")}>
                           {formatRoiPct(s.roiPct)}
@@ -1067,13 +1105,29 @@ export default function CardDetailModal({
               ))}
               {sellDone && (
                 <div role="status" className="text-emerald-600 dark:text-emerald-400">
-                  {t("inventory.sellDone", { margin: formatUsd(sellDone.marginUsd) })}
+                  {t("inventory.sellDone", {
+                    profit: formatUsd(sellDone.profitUsd),
+                    cost: formatUsd(sellDone.costUsd),
+                    overhead: formatUsd(sellDone.overheadUsd),
+                  })}
                 </div>
               )}
-              <div className="flex items-baseline justify-between gap-2 border-t pt-0.5 font-medium">
+              <div className="flex items-baseline justify-between gap-2 border-t pt-0.5 font-medium" title={t("figures.purchaseCostHint")}>
                 <span>{t("inventory.avgLanded")}</span>
                 <span className="tabular-nums">{formatUsd(avg)}/ea</span>
               </div>
+              {overheadOnHand > 0.005 && (
+                <>
+                  <div className="flex items-baseline justify-between gap-2" title={t("figures.overheadShareHint")}>
+                    <span className="text-muted-foreground">{t("inventory.avgOverhead")}</span>
+                    <span className="tabular-nums">{formatUsd(avgOverhead)}/ea</span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2" title={t("figures.carriesHint")}>
+                    <span className="text-muted-foreground">{t("figures.carries")}</span>
+                    <span className="tabular-nums">{formatUsd(basis + overheadOnHand)}</span>
+                  </div>
+                </>
+              )}
               {cardRoiPct != null && (
                 <>
                   <div className="flex items-baseline justify-between gap-2 font-medium">

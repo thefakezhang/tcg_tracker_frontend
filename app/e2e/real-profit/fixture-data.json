@@ -1,0 +1,33 @@
+{
+  "trips": [
+    { "trip_id": 901, "name": "Fixture trip A", "status": "closed", "started_at": "2026-05-01", "ended_at": "2026-05-08", "notes": null, "created_at": "2026-04-20T00:00:00Z" }
+  ],
+  "trips_overview_v": [
+    { "trip_id": 901, "name": "Fixture trip A", "status": "closed", "export_revenue_usd": 0, "export_profit_usd": 0, "import_realized_margin_usd": 54, "expenses_usd": 40, "realized_net_usd": 14, "roi_pct": 7.1 }
+  ],
+  "trip_position": { "inv_import_usd": 80, "inv_export_usd": 0, "margin_usd": 54, "expenses_usd": 40 },
+  "sales_ledger_v": [
+    { "sale_id": 1, "kind": "single", "game": "pokemon", "sale_group": null, "regional_name": "Fixture Card One", "english_name": "Fixture Card One", "set_code": "FX1", "card_number": "001", "misc_info": null, "variant_label": null, "leg": "import", "sold_at": "2026-06-01", "quantity": 1, "gross_usd": 60, "fees_usd": 10, "cogs_usd": 30, "margin_usd": 20, "orig_currency": "USD", "proceeds_orig": 60, "fx_rate_used": 1, "is_reverted": false, "lot_status": null },
+    { "sale_id": 2, "kind": "single", "game": "pokemon", "sale_group": 77, "regional_name": "Fixture Card Two", "english_name": "Fixture Card Two", "set_code": "FX1", "card_number": "002", "misc_info": null, "variant_label": null, "leg": "import", "sold_at": "2026-06-02", "quantity": 1, "gross_usd": 40, "fees_usd": 6, "cogs_usd": 10, "margin_usd": 24, "orig_currency": "USD", "proceeds_orig": 40, "fx_rate_used": 1, "is_reverted": false, "lot_status": null },
+    { "sale_id": 3, "kind": "single", "game": "pokemon", "sale_group": 77, "regional_name": "Fixture Card Three", "english_name": "Fixture Card Three", "set_code": "FX1", "card_number": "003", "misc_info": null, "variant_label": null, "leg": "import", "sold_at": "2026-06-02", "quantity": 1, "gross_usd": 20, "fees_usd": 3, "cogs_usd": 7, "margin_usd": 10, "orig_currency": "USD", "proceeds_orig": 20, "fx_rate_used": 1, "is_reverted": false, "lot_status": null }
+  ],
+  "sales_ledger_trip_overhead_v": [
+    { "game": "pokemon", "sale_id": 1, "overhead_alloc_usd": 15 },
+    { "game": "pokemon", "sale_id": 2, "overhead_alloc_usd": 4.5 }
+  ],
+  "inventory_economics_v": [
+    { "line_key": "pokemon:11", "lot_line_id": 11, "lot_id": 5, "trip_id": 901, "trip_name": "Fixture trip A", "leg": "import", "acquired_at": "2026-05-03", "finalized_at": "2026-05-09", "game": "pokemon", "item_type": "single", "card_id": 101, "product_id": null, "condition_id": 1, "psa_grade": 0, "sealed_condition": null, "variant_edition": null, "name": "Fixture Card One", "english_name": "Fixture Card One", "set_code": "FX1", "card_number": "001", "image_url": null, "quantity": 4, "qty_remaining": 2, "qty_sold": 2, "lifecycle_status": "partial", "direct_purchase_cost_usd": 38, "acquisition_cost_alloc_usd": 2, "landed_cost_usd": 52, "trip_overhead_alloc_usd": 10, "shipment_overhead_alloc_usd": 2, "on_hand_cost_usd": 26, "gross_usd": 100, "sale_expenses_usd": 16, "net_proceeds_usd": 84, "cogs_usd": 26, "profit_usd": 58, "allocation_snapshot": {}, "finalization_snapshot": null, "sale_activity": [] },
+    { "line_key": "pokemon:12", "lot_line_id": 12, "lot_id": 5, "trip_id": 901, "trip_name": "Fixture trip A", "leg": "import", "acquired_at": "2026-05-03", "finalized_at": "2026-05-09", "game": "pokemon", "item_type": "single", "card_id": 102, "product_id": null, "condition_id": 1, "psa_grade": 0, "sealed_condition": null, "variant_edition": null, "name": "Fixture Card Two", "english_name": "Fixture Card Two", "set_code": "FX1", "card_number": "002", "image_url": null, "quantity": 2, "qty_remaining": 2, "qty_sold": 0, "lifecycle_status": "unsold", "direct_purchase_cost_usd": 20, "acquisition_cost_alloc_usd": 0, "landed_cost_usd": 26, "trip_overhead_alloc_usd": 6, "shipment_overhead_alloc_usd": 0, "on_hand_cost_usd": 26, "gross_usd": 0, "sale_expenses_usd": 0, "net_proceeds_usd": 0, "cogs_usd": 0, "profit_usd": 0, "allocation_snapshot": {}, "finalization_snapshot": null, "sale_activity": [] }
+  ],
+  "inventory_holdings_v": [
+    { "game": "pokemon", "item_type": "single", "leg": "import", "card_id": 101, "product_id": null, "name": "Fixture Card One", "set_code": "FX1", "card_number": "001", "misc_info": null, "variant_label": null, "condition_id": 1, "psa_grade": 0, "sealed_condition": null, "variant_edition": null, "qty_on_hand": 2, "avg_cost_usd": 13, "total_cost_usd": 26 },
+    { "game": "pokemon", "item_type": "single", "leg": "import", "card_id": 102, "product_id": null, "name": "Fixture Card Two", "set_code": "FX1", "card_number": "002", "misc_info": null, "variant_label": null, "condition_id": 1, "psa_grade": 0, "sealed_condition": null, "variant_edition": null, "qty_on_hand": 2, "avg_cost_usd": 13, "total_cost_usd": 26 }
+  ],
+  "inventory_theoretical_roi_v": [
+    { "line_key": "pokemon:11", "lot_line_id": 11, "lot_id": 5, "trip_id": 901, "shop_label": "Fixture shop", "acquired_at": "2026-05-03", "leg": "import", "game": "pokemon", "item_type": "single", "card_id": 101, "product_id": null, "condition_id": 1, "psa_grade": 0, "sealed_condition": null, "variant_edition": null, "qty_on_hand": 2, "on_hand_cost_usd": 20, "consigned_qty": 0, "consignee": null, "consignment_sold_at": null, "consignment_sale_usd": null, "consignment_fee_usd": null, "exit_unit_usd": null, "net_pct": null, "exit_net_usd": null, "theoretical_profit_usd": null, "theoretical_roi_pct": null, "days_held": 40, "annualized_roi_pct": null, "below_cost": false, "age_bucket": "31-90d", "priced": false },
+    { "line_key": "pokemon:12", "lot_line_id": 12, "lot_id": 5, "trip_id": 901, "shop_label": "Fixture shop", "acquired_at": "2026-05-03", "leg": "import", "game": "pokemon", "item_type": "single", "card_id": 102, "product_id": null, "condition_id": 1, "psa_grade": 0, "sealed_condition": null, "variant_edition": null, "qty_on_hand": 2, "on_hand_cost_usd": 20, "consigned_qty": 0, "consignee": null, "consignment_sold_at": null, "consignment_sale_usd": null, "consignment_fee_usd": null, "exit_unit_usd": null, "net_pct": null, "exit_net_usd": null, "theoretical_profit_usd": null, "theoretical_roi_pct": null, "days_held": 40, "annualized_roi_pct": null, "below_cost": false, "age_bucket": "31-90d", "priced": false }
+  ],
+  "inventory_reprint_exposure_v": [],
+  "pokemon_card_definitions": [],
+  "bulk_sales": []
+}

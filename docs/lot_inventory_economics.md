@@ -74,7 +74,7 @@ Mutation payloads and persistence are unchanged; a mutation may finish after nav
 The acquisition-cost editor supports shipping, handling, travel, food, tax or duty, insurance, discount or refund, and custom types.
 It freezes original currency, FX, USD value, and note for each cost.
 Draft cost edits and deletes operate on the cost row, not the lot purchase total.
-The finalized lot summary labels its analytical trip-overhead figure as "Fully loaded cost" and explains that it adds the lot's allocated share of every expense attached to the trip, including airfare, lodging, and food.
+The finalized lot summary shows the lot's purchase cost and, apart, its overhead share (the lines' part of the trip's travel and of their shipments' costs); each line does the same, with the real profit of its sold copies or the cost its unsold copies carry. See [real_profit.md](real_profit.md).
 
 `SalesTab.tsx` reads the unified on-hand holdings view.
 
@@ -123,21 +123,19 @@ It is corrected only by **Reverse bulk sale**, which calls `reverse_bulk_sale` a
 The global Sales ledger lists it the same way, without actions, and a customer's purchase history shows it as "Bulk" with its card count.
 Bulk sales carry no receipts until the backend's operational snapshot can restore them (backend #3171).
 
-### Fully loaded cost in the sale history
+### Purchase cost, overhead share and real profit in the sale history
 
-A sale's COGS is its copies' landed basis: purchase plus the lot's own costs, without the trip's flights, lodging and food, which the books keep as a period expense.
-The trip Sales tab and the global Sales ledger show the **Fully loaded cost** instead, COGS plus the sale's share of its trip's travel, and a **Margin** after it, in every layout and in the ledger total (operator, 2026-12-14: "show the full landing cost instead of just the purchase cost").
-The pre-travel COGS and margin are no longer shown there; the first version (December 2026) put the loaded pair beside them, and the operator still read COGS as the cost.
-The label is the app's existing "Fully loaded cost", because "Landed cost" on the lot screens means the basis without travel.
-The share comes from the backend view `sales_ledger_trip_overhead_v` (backend migration 000710, backend `docs/trip_overhead_allocation.md`), keyed like `sales_ledger_v` on `(game, sale_id)`.
+The trip Sales tab and the global Sales ledger show three figures side by side, in every layout and in the ledger total (operator, 2026-12-21; backend #3464): the **Purchase cost** (the sale row's COGS: purchase plus the lot's own costs), the **Overhead share** (the copies' part of their trip's travel and of the shipments that carried them), and the **Real profit** after both, with its share of gross.
+They replace the "Fully loaded cost" and "Margin" pair of 2026-12-14, which folded the share into one cost and left the operator unable to see the purchase cost and what the card shoulders apart.
+The share comes from the backend view `sales_ledger_trip_overhead_v` (`overhead_alloc_usd`: travel plus shipment share; backend migrations 000710, 000723), keyed like `sales_ledger_v` on `(game, sale_id)`.
 It is read beside the ledger, not from it: the ledger feeds every GL read, and a column there would make each one compute the allocation.
-`sale-trip-overhead.ts` reads it (the whole view, paged, for the Sales tab; only the loaded sales, per game, for the ledger) and computes the figures in cents; the margin percentage stays on gross, the same basis as the plain margin %.
-A sale with no row drew nothing from a trip's Japanese lots (a US buy, an export flip, a bulk sale) and carries no travel.
-A failed read shows the figures before travel with a `*` and a title saying the share could not be loaded (`shownFigures`), so the cost never goes blank and a pre-travel figure is never presented as fully loaded.
-The figure is live: it moves as trip expenses are entered and more of the trip's lots are finalized.
+`sale-trip-overhead.ts` reads it (the whole view, paged, for the Sales tab; only the loaded sales, per game, for the ledger) and computes the figures in cents (`saleFigures`).
+A sale with no row drew nothing from a trip's Japanese lots or a shipment (a US buy, an export flip, a bulk sale) and shoulders nothing.
+A failed read shows the share as `*` and the profit after purchase cost only, marked `*`, with a title saying the share could not be loaded, so a figure before overhead is never presented as the real profit.
+The share is live: it moves as trip expenses are entered and more of the trip's lots are finalized.
 
-Goals: the fully loaded cost and the margin after it per sale, per lot sale and in the ledger total, without the operator working it out by hand.
-Non-goals: it does not change the booked COGS, margin, the GL or any statement, and it is not frozen at sale time; the holdings list's average cost above the history is still the basis without travel.
+Goals: purchase cost, overhead share and real profit per sale, per lot sale and in the ledger total, without the operator working them out by hand.
+Non-goals: it does not change the booked COGS, margin, the GL or any statement, and it is not frozen at sale time; the holdings list's average above the history is what a copy carries (purchase cost plus overhead share). See [real_profit.md](real_profit.md).
 
 `owned-inventory.ts` performs one batched read from `owned_inventory_counts_v`.
 `CardBrowser`, `SealedBrowser`, and list columns render only `Owned N`.
@@ -221,9 +219,9 @@ Stop the owned server and release the lock afterward.
 - `sale-input.test.ts` covers mandatory, bounded whole-copy sale quantities.
 - `sale-holdings.test.ts` covers folding holdings into one card per card, the best-first condition order for raw, PSA and sealed, merged legs with their counts, raw and slabs kept apart, the default leg, and reading pre-merge draft keys.
 - `bulk-sale-model.test.ts` covers the bulk sale request, database-exact USD rounding, every refusal, and the row label.
-- `sale-trip-overhead.test.ts` covers the loaded figures in cents, a missing row as no travel, a failed read as unknown, paging past the row cap, and per-game reads that skip bulk.
-- `SalesView-loaded-cost.test.tsx` drives the real All sales ledger: one fully loaded cost column with no COGS, the margin after it, the total line, and the marked pre-travel fallback.
-- `SalesTab-loaded-cost.test.tsx` drives the real Sales tab: the fully loaded cost and the margin after it by sale and in the by-card table with no COGS left, a sale with no travel row, and the marked pre-travel fallback when the share cannot be read.
+- `sale-trip-overhead.test.ts` covers the three figures in cents, a missing row as no overhead, a failed read as unknown and marked, paging past the row cap, and per-game reads that skip bulk.
+- `SalesView-real-profit.test.tsx` drives the real All sales ledger: purchase cost, overhead share and real profit columns, the total line, and the marked fallback when the share cannot be read.
+- `SalesTab-real-profit.test.tsx` drives the real Sales tab: the three labelled figures by sale and in the by-card table, a sale with no overhead row, and the marked fallback when the share cannot be read.
 - `SalesTab-bulk-sale.test.tsx` drives the real Sales tab: recording a JPY bulk sale with its buyer, count and trip, refusing one with no buyer, leaving the trip out, and listing then reversing a bulk row with no image, edit or buyer picker.
 - `InventoryConsignmentSheet.test.tsx` covers summaries, integer range validation, exact source-line saves, booked-sale and reversal confirmations, structured mutation failures, and phone target sizing.
 - `ConsignmentControl.test.tsx` covers visibility and reversal of a sold event after active consigned quantity reaches zero.

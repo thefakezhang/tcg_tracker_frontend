@@ -1,33 +1,37 @@
-// Fully loaded sale figures: COGS plus the sale's share of its trip's travel.
+// The three figures every sale shows (backend issue #3464): what the copies
+// cost to buy, the share of trip travel and shipment costs they shoulder, and
+// the real profit after both.
 //
-// A sale's cogs_usd is what its copies cost to buy plus their lots' own costs
-// (shipping, handling, the buyer's fee). It leaves out the trip's flights,
-// lodging and food by design, because the books keep those as a period
-// expense. The backend view sales_ledger_trip_overhead_v (backend 000710,
-// docs/trip_overhead_allocation.md) spreads that travel over the copies a sale
-// drew from the trip's Japanese lots, keyed like sales_ledger_v on
-// (game, sale_id). A sale with no row drew nothing from a trip's JP lots (a US
-// buy, an export flip, a bulk sale) and carries no travel.
+// - Purchase cost is the sale row's cogs_usd: what the copies cost to buy plus
+//   their lots' own shipping, tax and fees. No travel, no shipment share.
+// - Overhead share comes from sales_ledger_trip_overhead_v (backend 000710,
+//   000723; docs/real_profit.md), keyed like sales_ledger_v on
+//   (game, sale_id): overhead_alloc_usd, the copies' share of their trip's
+//   travel plus the share of the partner shipments that carried them. A sale
+//   with no row drew nothing from a trip's JP lots or a shipment (a US buy, an
+//   export flip, a bulk sale) and shoulders nothing.
+// - Real profit is the net sale (gross less selling fees) less both.
 //
-// The figure is analytical and live: it moves when trip expenses are entered
-// or more of the trip's lots are finalized. Nothing here is booked.
+// The overhead share is a management figure. The books still expense trip
+// travel and shipment costs when they are paid, so COGS and the GL do not
+// include it, and it moves when trip costs are entered or more lots finalized.
 
 import { selectAll, selectAllByIds } from "@/lib/supabase/select-all";
 
-/** Travel share per sale, keyed by `saleKey`. `null` means the read failed. */
+/** Overhead share per sale, keyed by `saleKey`. `null` means the read failed. */
 export type TripOverheadMap = ReadonlyMap<string, number> | null;
 
-type OverheadRow = { game: string; sale_id: number; trip_overhead_alloc_usd: number | string };
+type OverheadRow = { game: string; sale_id: number; overhead_alloc_usd: number | string };
 
 const VIEW = "sales_ledger_trip_overhead_v";
-const COLUMNS = "game, sale_id, trip_overhead_alloc_usd";
+const COLUMNS = "game, sale_id, overhead_alloc_usd";
 
 /** The key the sales screens give a ledger row. */
 export const saleKey = (game: string, saleId: number) => `${game}-${saleId}`;
 
 function toMap(rows: OverheadRow[]): Map<string, number> {
   const map = new Map<string, number>();
-  for (const row of rows) map.set(saleKey(row.game, Number(row.sale_id)), Number(row.trip_overhead_alloc_usd));
+  for (const row of rows) map.set(saleKey(row.game, Number(row.sale_id)), Number(row.overhead_alloc_usd));
   return map;
 }
 
@@ -35,7 +39,7 @@ function toMap(rows: OverheadRow[]): Map<string, number> {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Client = { from: (table: string) => any };
 
-/** Every sale's travel share, paged past the PostgREST row cap. */
+/** Every sale's overhead share, paged past the PostgREST row cap. */
 export async function fetchAllSaleTripOverhead(supabase: Client): Promise<TripOverheadMap> {
   try {
     const rows = await selectAll<OverheadRow>(() => supabase.from(VIEW).select(COLUMNS), ["game", "sale_id"]);
@@ -45,7 +49,7 @@ export async function fetchAllSaleTripOverhead(supabase: Client): Promise<TripOv
   }
 }
 
-/** The travel share of the given sales only, one paged read per game. */
+/** The overhead share of the given sales only, one paged read per game. */
 export async function fetchSaleTripOverhead(
   supabase: Client,
   sales: ReadonlyArray<{ game: string; sale_id: number }>,
@@ -66,68 +70,53 @@ export async function fetchSaleTripOverhead(
   }
 }
 
-/** A sale's travel share: 0 without a row, `null` when the read failed. */
-export function travelOf(map: TripOverheadMap, game: string, saleId: number): number | null {
+/** A sale's overhead share: 0 without a row, `null` when the read failed. */
+export function overheadOf(map: TripOverheadMap, game: string, saleId: number): number | null {
   if (map === null) return null;
   return map.get(saleKey(game, saleId)) ?? 0;
 }
 
 const cents = (n: number) => Math.round(n * 100) / 100;
 
-export type LoadedFigures = {
-  /** COGS plus the travel share. */
-  cost: number;
-  /** Margin less the travel share. */
-  margin: number;
-  /** Loaded margin over gross, to one decimal, the same basis as the plain margin %. */
-  marginPct: number;
+export type SaleFigures = {
+  /** What the copies cost to buy, with their lots' shipping, tax and fees. */
+  purchaseCost: number;
+  /** Their share of trip travel and shipment costs; null when it could not be read. */
+  overheadShare: number | null;
+  /** Net sale less the purchase cost and the overhead share. When the share is
+   * unknown, the profit after the purchase cost only, flagged by overheadKnown. */
+  realProfit: number;
+  /** realProfit over gross, to one decimal. */
+  realProfitPct: number;
+  overheadKnown: boolean;
 };
 
-/** Fully loaded cost and margin, or `null` when the travel share is unknown. */
-export function loadedFigures(
+/** The three figures of a sale (or of several summed). */
+export function saleFigures(
   sale: { gross: number; cogs: number; margin: number },
-  travel: number | null,
-): LoadedFigures | null {
-  if (travel === null) return null;
-  const margin = cents(sale.margin - travel);
+  overhead: number | null,
+): SaleFigures {
+  const realProfit = cents(sale.margin - (overhead ?? 0));
   return {
-    cost: cents(sale.cogs + travel),
-    margin,
-    marginPct: sale.gross ? Math.round((margin / sale.gross) * 1000) / 10 : 0,
+    purchaseCost: cents(sale.cogs),
+    overheadShare: overhead === null ? null : cents(overhead),
+    realProfit,
+    realProfitPct: sale.gross ? Math.round((realProfit / sale.gross) * 1000) / 10 : 0,
+    overheadKnown: overhead !== null,
   };
 }
 
-/**
- * The cost and margin the sales screens show: the landed cost (COGS plus the
- * travel share) and the margin after it (operator, 2026-12-14: "show the full
- * landing cost instead of just the purchase cost"). When the travel share
- * could not be read the figures fall back to before travel, flagged by
- * `travelKnown: false`, so a failed read never blanks the cost column and
- * never passes off a pre-travel figure as landed.
- */
-export type ShownFigures = LoadedFigures & { travelKnown: boolean };
-
-export function shownFigures(
-  sale: { gross: number; cogs: number; margin: number },
-  travel: number | null,
-): ShownFigures {
-  const loaded = loadedFigures(sale, travel);
-  if (loaded) return { ...loaded, travelKnown: true };
-  const margin = cents(sale.margin);
-  return {
-    cost: cents(sale.cogs),
-    margin,
-    marginPct: sale.gross ? Math.round((margin / sale.gross) * 1000) / 10 : 0,
-    travelKnown: false,
-  };
-}
-
-/** The summed travel of several sales; unknown if any one is unknown. */
-export function sumTravel(travels: ReadonlyArray<number | null>): number | null {
+/** The summed overhead of several sales; unknown if any one is unknown. */
+export function sumOverhead(shares: ReadonlyArray<number | null>): number | null {
   let total = 0;
-  for (const t of travels) {
-    if (t === null) return null;
-    total += t;
+  for (const s of shares) {
+    if (s === null) return null;
+    total += s;
   }
   return cents(total);
+}
+
+/** "*" on a figure whose overhead share could not be read. */
+export function figureMark(f: SaleFigures): string {
+  return f.overheadKnown ? "" : "*";
 }

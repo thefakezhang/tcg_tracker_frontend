@@ -244,8 +244,8 @@ app/
     ReachOutView.tsx      # Customers who want cards currently in stock (customer_reachout_v)
     Receipts.tsx          # Generic receipt-photo gallery for any owning entity (polymorphic receipts table)
     ReviewQueueNavigationContext.tsx # One-shot {game, source} navigation target for the match review queue
-    SalesView.tsx         # All-sales history over sales_ledger_v with expandable groups and receipts; cost is the fully loaded cost (COGS + trip travel), margin the margin after it
-    sale-trip-overhead.ts # Each sale's trip travel share (sales_ledger_trip_overhead_v, backend 000710) and the fully loaded cost and margin built from it
+    SalesView.tsx         # All-sales history over sales_ledger_v with expandable groups and receipts; each sale shows purchase cost, overhead share and real profit (docs/real_profit.md)
+    sale-trip-overhead.ts # Each sale's overhead share, trip travel plus shipment costs (sales_ledger_trip_overhead_v, backend 000710, 000723), and the three figures built from it
     SealedBrowser.tsx     # Sealed tab browser (condition/edition/region dropdowns; no PSA/tier)
     SealedCurationView.tsx # Sealed adapter entry point for the shared image-curation workspace
     curation-workspace.tsx # Shared queue reads, filtering, keyboard commands and mutation state
@@ -292,7 +292,6 @@ app/
       ConsignmentControl.tsx # Per-lot-line consignment set/clear control
       ExpensesTab.tsx     # Trip expense CRUD; also the global Expenses view (tripId = null); shipment costs (shipment_id set) are left to their shipment
       ExportTab.tsx       # Export leg (LotManager with leg='export')
-      FullyLoadedCostLabel.tsx # Tooltip-explained "fully loaded cost" label
       ImportTab.tsx       # Import leg (LotManager with leg='import')
       LotManager.tsx      # Draft acquisition lots: singles, sealed lines, typed costs, finalize; a trip tab's lots, or one lot for the Lots page
       LotDialog.tsx       # Lot header dialog: how the lot arrives (trip, partner, already here; both columns in one write), date, shop, currency, total, rate (never assumed)
@@ -729,6 +728,12 @@ The mutation sends both the displayed ledger balance and observed count so the b
 - Costs are never estimated: a cost in another currency needs the rate it was paid at, and the form never fills that rate in. Shipment costs are `trip_expenses` rows with `shipment_id`, which both Expenses views leave out.
 - A draft is never sent to a shipment RPC (the backend refuses it): the page offers "Finalize first". A delete the shipment guard refuses (SQLSTATE 23503) and the location conflicts are shown in words. See `docs/shipments.md`.
 
+### Purchase cost, overhead share and real profit (backend #3464)
+
+- Every card and sale view shows three figures side by side: the **purchase cost** (purchase plus the lot's shipping, tax and fees), the **overhead share** (trip travel plus the partner shipment share) and the **real profit** after both; a card not yet sold shows the cost it **carries** instead. Labels always name the stage, never a bare "profit".
+- The figures come from views that already exist (`sales_ledger_trip_overhead_v`, `inventory_economics_v`, `landed_overhead_alloc_v`, `inventory_theoretical_roi_v`); the books still expense travel and shipment costs when paid, so COGS and the GL leave the share out. `inventory_economics_v.landed_cost_usd` includes the share, so its purchase cost is landed cost less the share (`purchaseCostOf`).
+- See `docs/real_profit.md`.
+
 ### Card Index link worklist (Needs IDs)
 
 - `CardLinksTab.tsx` is Card Index > Pokemon > **Needs IDs**: the cards no platform can price, because nothing points at them.
@@ -1094,7 +1099,7 @@ The authoritative schema is `docs/schema.md` in the backend repository; this tab
 | `trip_deal_watchlist_v` (view) | trip-scoped watchlist with each observed card's arbitrage figures |
 | `card_browser_source_options_v` (view) | source and side combinations that currently have summary evidence |
 | `sales_ledger_v` (view) | resolved sale rows (identity, name, proceeds, expenses, profit) behind all sales history; `variant_label` is the composed Pokemon variant label; a `kind = 'bulk'` row has NULL card, product, image and group and zero COGS |
-| `sales_ledger_trip_overhead_v` (view) | each non-reversal ledger sale's share of its trip's travel, keyed `(game, sale_id)`; no row means none (backend 000710) |
+| `sales_ledger_trip_overhead_v` (view) | each non-reversal ledger sale's share of its trip's travel and its shipments' costs (`overhead_alloc_usd`), keyed `(game, sale_id)`; no row means none (backend 000710, 000723) |
 | `twitter_buyback_sources()` / `twitter_buyback_buylist(p_source)` (RPCs) | the Buybacks tab's administrator-only read model (backend 000628): per source its accounts, latest tweet and freshness, latest sheet, live bids, poller and auto-accept state; per source its latest buylist rows with card, grade, price, verification, quote time, posts and sheet crop boxes |
 | `mtg_jp_shop_deal_builds` / `mtg_jp_shop_deals_v` | the Japan shop deals list (backend 000711, #3200): one row per build (totals, each shop's oldest read, and from 000720 the Card Kingdom part of the totals) and every kept build's lines with card, shop, ask, US value and its source, profit, copies and `first_seen_at`; read the newest build's lines by `build_id`. From backend 000720 (#3272, rules `trip6-v3`) a line also carries `exit_channel`, `tcgplayer_net_usd`, `tcgplayer_gap`, Card Kingdom's bid, quantity, net, check and the two differences the view computes, `us_low_ask_usd`, `us_listing_read_at`, `held_qty`, `us_supply_qty`, `us_days_of_supply` and `identity_basis`; `anchor_usd` and `anchor_source` may be NULL. Select those columns only for a build whose `rules_version` is not `trip6-v1` or `trip6-v2` (`hasV3Columns`), and read the build with the older lists if the database refuses them. From backend 000726 (#3394, rules `trip6-v4`) a line also carries `tcgplayer_list_usd`, `tcgplayer_list_basis`, `tcgplayer_list_binds` (the list price is lower than 85% of sold, and so is the price used) and `tcgplayer_sales_estimate_usd`, the view adds `tcgplayer_realized_usd` (85% of sold) and `tcgplayer_exit_usd` (the price used), and `tcgplayer_gap` may be `no_live_ask`; select them only when `hasV4Columns`. From backend 000730 (#3395, rules `trip6-v5`, no new column) `tcgplayer_list_basis` may also be `playset` or `estimate` beside `cheapest` and `estimate_floor`, each worded by `listReason`. Every money figure on the page says what it includes (docs/japan_shop_deals.md, "What every figure includes") |
 | `mtg_jp_shop_deal_holds_v` (view) | asks a `trip6-v3` build held back although they clear the bar (backend 000720): card, shop, ask, `reason`, the exit that would carry it and its would-be profit, Card Kingdom's bid and page, the US price the bid was compared with. Never in a build's totals; read only for a `trip6-v3` build |
