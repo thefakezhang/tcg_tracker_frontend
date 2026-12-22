@@ -47,7 +47,7 @@ In Inventory economics a line with nothing sold and nothing on hand (written off
 
 - `sale-trip-overhead.test.ts`, `inventory-economics.test.ts`, `SalesView-real-profit.test.tsx`, `SalesTab-real-profit.test.tsx`, the lot line overhead test in `LotManager.test.tsx` and the card detail sale feedback in `CardDetailModal-loading.test.tsx`.
 - `trip-travel.test.ts` books a hand-carried line's travel to the carrying trip, and a partner lot with no trip to the trip that carried it.
-- `npm run test:e2e:real-profit` renders the trips overview, All sales, Inventory economics, Inventory, the trip Sales tab, the lot lines and the card detail on `/e2e/real-profit` from invented fixture data and checks the three figures at phone and desktop width, in English and Japanese, with no page or console errors, no unserved reads, no horizontal page overflow and full-page screenshots.
+- `npm run test:e2e:real-profit` renders the trips overview, All sales, Inventory economics, Inventory, the trip Sales tab, the lot lines and the card detail on `/e2e/real-profit` from invented fixture data and checks the three figures at phone and desktop width, in English and Japanese, with no page or console errors, no unserved reads, no horizontal page overflow and full-page screenshots. It also opens the trip Sales tab's List view and the card detail dialog, and fails if any section's content, the dialog's content or its stock rows run wider than their box.
 
 ## Goals
 

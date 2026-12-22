@@ -1289,7 +1289,9 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                           <span className="w-16 whitespace-nowrap text-right">{formatUsd(s.gross_usd)}</span>
                           <span className="hidden w-20 whitespace-nowrap text-right text-muted-foreground sm:inline-block" title={costTitle()}>{costText(s.shown)}</span>
                           <span className="hidden w-20 whitespace-nowrap text-right text-muted-foreground sm:inline-block" title={overheadTitle(s.shown)}>{overheadText(s.shown)}</span>
-                          <span className={`w-28 whitespace-nowrap text-right ${negative(s.shown)}`} title={marginTitle(s.shown)}>
+                          {/* A phone labels the figure and lets it wrap; from sm up it
+                              keeps the column's fixed width under its header. */}
+                          <span className={`text-right sm:w-28 sm:whitespace-nowrap ${negative(s.shown)}`} title={marginTitle(s.shown)}>
                             <span className="sm:hidden">{t("figures.realProfit")} </span>{marginText(s.shown)}
                           </span>
                           {voidButton(s)}

@@ -24,6 +24,8 @@ const fixture = JSON.parse(readFileSync(new URL("../../app/e2e/real-profit/fixtu
 const TEXT = {
   en: {
     openCard: "Open Fixture Card One",
+    list: "List",
+    stockByLot: "Current stock by lot",
     travelUnsold: "Travel on unsold cards",
     purchase: "Purchase cost",
     overhead: "Overhead share",
@@ -34,6 +36,8 @@ const TEXT = {
   },
   ja: {
     openCard: "Open Fixture Card One",
+    list: "リスト",
+    stockByLot: "現在庫（ロット別）",
     travelUnsold: "未販売カードの旅費",
     purchase: "仕入原価",
     overhead: "経費配賦",
@@ -79,6 +83,17 @@ async function serve(route) {
   }
   const body = wantsObject ? (list[0] ?? null) : (offset > 0 ? [] : list);
   return route.fulfill({ status: 200, headers, body: JSON.stringify(body) });
+}
+
+// Elements whose content runs past their own box and stays visible, so it
+// spills over a neighbour or out of a dialog. Truncated text clips and is not
+// counted. The page-width check can't see these: they overflow inside a card,
+// or inside a dialog's portal.
+async function spills(locator) {
+  return locator.evaluate((root) => [root, ...root.querySelectorAll("*")]
+    .filter((e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === "visible")
+    .slice(0, 5)
+    .map((e) => ({ tag: e.tagName, text: (e.textContent ?? "").trim().slice(0, 60), scrollWidth: e.scrollWidth, clientWidth: e.clientWidth })));
 }
 
 const browser = await chromium.launch();
@@ -154,6 +169,10 @@ try {
       for (const figure of [`${text.purchase} $30`, `${text.overhead} $15`]) {
         assert(tripSalesText.includes(figure), `${stage}: trip Sales tab lacks "${figure}"`);
       }
+      // The sales history in List view: a lot's item rows label their real
+      // profit on a phone, and nothing may run over the row's actions.
+      await tripSales.getByRole("tab", { name: text.list, exact: true }).last().click();
+      await tripSales.locator(`text=${text.profit} $5 · 8.3% >> visible=true`).first().waitFor();
 
       // Lot lines: open the lot; the sold line shows its real profit and what
       // its unsold copies carry, the unsold line its overhead share and what it
@@ -172,6 +191,10 @@ try {
         doc: document.documentElement.scrollWidth,
       }));
       assert(overflow.doc <= overflow.inner + 1, `${stage}: horizontal page overflow ${JSON.stringify(overflow)}`);
+      for (const [id, section] of [["overview", overview], ["sales", sales], ["economics", economics], ["inventory", inventory], ["trip-sales", tripSales], ["lots", lots]]) {
+        const spilled = await spills(section);
+        assert(spilled.length === 0, `${stage}: ${id} content spills out of its box ${JSON.stringify(spilled)}`);
+      }
       for (const [id, section] of [["trip-sales", tripSales], ["lots", lots]]) {
         await section.screenshot({ path: `${artifactRoot}/${viewport.name}-${language}-${id}.png` });
       }
@@ -185,6 +208,17 @@ try {
       for (const figure of [`${text.overhead} $3.00/ea`, "$26.00"]) {
         assert(dialogText.includes(figure), `${stage}: card detail lacks "${figure}"`);
       }
+      // The dialog renders in a portal, opened after the page-width check, so
+      // it gets its own: its content fits its width, and nothing in the stock
+      // rows (purchase cost, overhead share, Sell) spills. The scan stays on
+      // those rows: the tag switches above them report a wider scrollWidth
+      // from their sliding thumb, which is not a spill.
+      const dialogWidth = await dialog.evaluate((d) => ({ scrollWidth: d.scrollWidth, clientWidth: d.clientWidth }));
+      assert(dialogWidth.scrollWidth <= dialogWidth.clientWidth, `${stage}: card detail is wider than its dialog ${JSON.stringify(dialogWidth)}`);
+      const stockRows = dialog.locator("div.rounded-md", { has: page.getByText(text.stockByLot, { exact: true }) }).last();
+      await stockRows.waitFor();
+      const stockSpills = await spills(stockRows);
+      assert(stockSpills.length === 0, `${stage}: card detail stock rows spill out of their box ${JSON.stringify(stockSpills)}`);
       await dialog.screenshot({ path: `${artifactRoot}/${viewport.name}-${language}-card-detail.png` });
       await page.keyboard.press("Escape");
 
@@ -197,7 +231,7 @@ try {
       for (const [id, section] of [["overview", overview], ["sales", sales], ["economics", economics], ["inventory", inventory]]) {
         await section.screenshot({ path: `${artifactRoot}/${viewport.name}-${language}-${id}.png` });
       }
-      evidence.push({ stage, screenshot, overflow, consoleErrors });
+      evidence.push({ stage, screenshot, overflow, dialogWidth, consoleErrors });
       await context.close();
     }
   }

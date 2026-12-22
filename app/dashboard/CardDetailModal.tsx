@@ -1053,29 +1053,32 @@ export default function CardDetailModal({
               <div className="font-medium text-muted-foreground">{t("inventory.ownedFrom")}</div>
               {sourceRows.map((s) => (
                 <div key={s.lineId} className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
+                  {/* A phone wraps the figures under the lot's name, and wraps
+                      them again where they don't fit, so the row stays inside
+                      the dialog; from sm up they sit on the name's line. */}
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 sm:flex-nowrap">
                     <span className="min-w-0 truncate text-muted-foreground">
                       {s.shopLabel || s.acquiredAt || t("inventory.lot")}
                       {s.leg ? ` · ${s.leg}` : ""}{s.tripName ? ` · ${s.tripName}` : ""}
                     </span>
-                    <span className="flex shrink-0 items-center gap-1.5 tabular-nums">
-                      <span title={t("figures.purchaseCostHint")}>{s.qtyOnHand}× · {t("figures.purchaseCost")} {formatUsd(s.unitCostUsd)}/ea</span>
+                    <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 tabular-nums sm:shrink-0 sm:flex-nowrap">
+                      <span className="whitespace-nowrap" title={t("figures.purchaseCostHint")}>{s.qtyOnHand}× · {t("figures.purchaseCost")} {formatUsd(s.unitCostUsd)}/ea</span>
                       {s.overheadUsd == null ? (
-                        <span className="text-muted-foreground" title={t("figures.overheadShareUnknown")}>
+                        <span className="whitespace-nowrap text-muted-foreground" title={t("figures.overheadShareUnknown")}>
                           {t("figures.overheadShare")} *
                         </span>
                       ) : s.overheadUsd !== 0 && (
-                        <span className="text-muted-foreground" title={t("figures.overheadShareHint")}>
+                        <span className="whitespace-nowrap text-muted-foreground" title={t("figures.overheadShareHint")}>
                           {t("figures.overheadShare")} {formatUsd(s.overheadUsd / s.quantity)}/ea
                         </span>
                       )}
                       {s.roiPct != null && (
-                        <span className={roiToneClass(s.roiPct)} title={t("roi.theoretical")}>
+                        <span className={`whitespace-nowrap ${roiToneClass(s.roiPct)}`} title={t("roi.theoretical")}>
                           {formatRoiPct(s.roiPct)}
                         </span>
                       )}
                       {s.consigned > 0 && (
-                        <span className="text-violet-500/90" title={t("inventory.manageConsignmentInInventory")}>
+                        <span className="whitespace-nowrap text-violet-500/90" title={t("inventory.manageConsignmentInInventory")}>
                           {t("inventory.consignedN", { n: s.consigned })}
                           {" · "}{t("inventory.availableN", { n: s.qtyOnHand - s.consigned })}
                         </span>
