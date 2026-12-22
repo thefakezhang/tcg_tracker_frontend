@@ -33,6 +33,11 @@ const TEXT = {
     carries: "Carries",
     profitOrCarries: "Real profit / carries",
     writtenOff: "Written off",
+    japanStock: "Sold in Japan, after purchase cost and overhead share",
+    japanShort: "Sold in JP",
+    tripJapan: "Sold in Japan, after purchase cost: still in Japanese stock",
+    soldForDollars: "Sold for dollars:",
+    exportCard: "Fixture Card Export",
   },
   ja: {
     openCard: "Open Fixture Card One",
@@ -45,6 +50,11 @@ const TEXT = {
     carries: "保有原価",
     profitOrCarries: "実質利益 / 保有原価",
     writtenOff: "除却済み",
+    japanStock: "日本で販売・仕入原価と経費配賦の差引後",
+    japanShort: "日本販売",
+    tripJapan: "日本販売分・仕入原価差引後: 日本在庫に滞留中",
+    soldForDollars: "ドル販売分:",
+    exportCard: "Fixture Card Export",
   },
 };
 
@@ -83,6 +93,16 @@ async function serve(route) {
   }
   const body = wantsObject ? (list[0] ?? null) : (offset > 0 ? [] : list);
   return route.fulfill({ status: 200, headers, body: JSON.stringify(body) });
+}
+
+// Scroll boxes (overflow-x auto or scroll) whose content is wider than the
+// box, so part of it is only reached by scrolling sideways. spills() skips
+// them; at desktop width nothing in these sections may need it.
+async function scrollsSideways(locator) {
+  return locator.evaluate((root) => [root, ...root.querySelectorAll("*")]
+    .filter((e) => ["auto", "scroll"].includes(getComputedStyle(e).overflowX) && e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1)
+    .slice(0, 5)
+    .map((e) => ({ tag: e.tagName, text: (e.textContent ?? "").trim().slice(0, 60), scrollWidth: e.scrollWidth, clientWidth: e.clientWidth })));
 }
 
 // Elements whose content runs past their own box and stays visible, so it
@@ -129,6 +149,20 @@ try {
       const overview = page.getByTestId("fixture-trips-overview");
       await overview.getByText(text.travelUnsold, { exact: true }).waitFor();
       assert((await overview.innerText()).includes("$11.00"), `${stage}: travel on unsold cards is not $11.00`);
+      // Real profit counts sales made for dollars (#3473), plus the margin sold
+      // in Japan released as the trip's Japanese stock sells. The trip bought
+      // $65 of it at purchase cost; $5 was written off, and $20 of the $60
+      // left has sold for dollars, so a third, $5.67, of the $17 is released.
+      // The trip's $43 realized net less $17 plus $5.67 is $31.67, an ROI of
+      // 22.1% on $143; the $11.33 still in Japanese stock has its own column
+      // and line.
+      await overview.getByTestId("trips-japan-stock").waitFor();
+      const tripRow = (await overview.locator("tr", { hasText: "Fixture trip A" }).first().innerText()).split(/\s+/).join(" ");
+      for (const figure of ["$54.00", "$12.00", "$31.67", "$5.67", "22.1%", "$11.33"]) {
+        assert(tripRow.includes(figure), `${stage}: trips overview row lacks ${figure}: ${tripRow}`);
+      }
+      assert(!tripRow.includes("$43.00"), `${stage}: trips overview still shows the summed net: ${tripRow}`);
+      assert((await overview.getByTestId("trips-japan-stock").innerText()).includes("$11"), `${stage}: overview Japan stock line is not $11`);
 
       // All sales: the three figures for the single sale, and the total.
       const sales = page.getByTestId("fixture-sales");
@@ -139,6 +173,13 @@ try {
       await firstSale.waitFor();
       const saleText = await firstSale.innerText();
       for (const figure of ["$30", "$15", "$5 · 8.3%"]) assert(saleText.includes(figure), `${stage}: sale row lacks ${figure}: ${saleText}`);
+      // The total counts the sales made for dollars; the two sales made in
+      // Japan ($47 gross, $17 margin) are marked and shown apart.
+      const salesTotals = sales.getByTestId("sales-totals");
+      const salesTotalsText = await salesTotals.innerText();
+      assert(salesTotalsText.includes(text.soldForDollars), `${stage}: All sales total is not for dollars: ${salesTotalsText}`);
+      assert(salesTotalsText.includes("$47") && salesTotalsText.includes("$17"), `${stage}: All sales lacks the sales in Japan apart: ${salesTotalsText}`);
+      assert(await sales.getByText(text.japanShort, { exact: true }).count() === 2, `${stage}: All sales does not mark the two sales made in Japan`);
 
       // Inventory economics: purchase cost, overhead share, real profit and
       // what the unsold copies carry, never one folded figure.
@@ -153,6 +194,11 @@ try {
       // profit and a status in words.
       assert(economicsText.includes(text.writtenOff), `${stage}: a written-off line has no status in words`);
       assert(economicsText.includes(`${text.profit} $0.00`), `${stage}: a written-off line shows no real profit`);
+      // The export line: $12 real profit for its eBay copy, $17 in Japanese
+      // stock for its two copies sold in Japan; the summary keeps them apart.
+      assert(economicsText.includes(`${text.japanStock} $17.00`), `${stage}: economics does not show the copies sold in Japan apart`);
+      const economicsSummary = await economics.getByTestId("economics-summary").innerText();
+      assert(economicsSummary.includes("$17.00") && economicsSummary.includes("$47.00"), `${stage}: economics summary lacks the Japan tile: ${economicsSummary}`);
 
       // Inventory: each holding's purchase cost, overhead share and what it carries.
       const inventory = page.getByTestId("fixture-inventory");
@@ -166,9 +212,22 @@ try {
       const tripSales = page.getByTestId("fixture-trip-sales");
       await tripSales.locator(`text=${text.profit} $5 · 8.3% >> visible=true`).first().waitFor();
       const tripSalesText = await tripSales.innerText();
-      for (const figure of [`${text.purchase} $30`, `${text.overhead} $15`]) {
+      for (const figure of [`${text.purchase} $30`, `${text.overhead} $15`, `${text.japanStock} $10 · 40%`]) {
         assert(tripSalesText.includes(figure), `${stage}: trip Sales tab lacks "${figure}"`);
       }
+      const tripTotals = await tripSales.getByTestId("sales-totals").innerText();
+      assert(tripTotals.includes(text.soldForDollars) && tripTotals.includes("$17"), `${stage}: trip Sales tab total does not keep Japan apart: ${tripTotals}`);
+
+      // The trip P&L: real profit $31.67 with the $5.67 it released named
+      // beside it, the export sold in the US $12, and the $11.33 still in
+      // Japanese stock on its own line; never the summed $43.
+      const pnl = page.getByTestId("fixture-trip-pnl");
+      await pnl.getByTestId("trip-pnl-japan-stock").waitFor();
+      const pnlText = await pnl.innerText();
+      for (const figure of ["$31.67", "$5.67", "33%", "$12.00", "$54.00", "$11.33", "$17.00", text.tripJapan]) {
+        assert(pnlText.includes(figure), `${stage}: trip P&L lacks "${figure}"`);
+      }
+      assert(!pnlText.includes("$43.00"), `${stage}: trip P&L still shows the summed net`);
       // The sales history in List view: a lot's item rows label their real
       // profit on a phone, and nothing may run over the row's actions.
       await tripSales.getByRole("tab", { name: text.list, exact: true }).last().click();
@@ -191,13 +250,39 @@ try {
         doc: document.documentElement.scrollWidth,
       }));
       assert(overflow.doc <= overflow.inner + 1, `${stage}: horizontal page overflow ${JSON.stringify(overflow)}`);
-      for (const [id, section] of [["overview", overview], ["sales", sales], ["economics", economics], ["inventory", inventory], ["trip-sales", tripSales], ["lots", lots]]) {
+      for (const [id, section] of [["overview", overview], ["sales", sales], ["economics", economics], ["inventory", inventory], ["trip-sales", tripSales], ["trip-pnl", pnl], ["lots", lots]]) {
         const spilled = await spills(section);
         assert(spilled.length === 0, `${stage}: ${id} content spills out of its box ${JSON.stringify(spilled)}`);
+        // Inventory's listing panel and the lot lines table already scroll
+        // sideways at desktop width on main; they are tracked apart and left
+        // out of this check, which covers the screens with profit figures.
+        if (viewport.name === "desktop" && id !== "inventory" && id !== "lots") {
+          const scrolled = await scrollsSideways(section);
+          assert(scrolled.length === 0, `${stage}: ${id} needs sideways scrolling at desktop width ${JSON.stringify(scrolled)}`);
+        }
       }
-      for (const [id, section] of [["trip-sales", tripSales], ["lots", lots]]) {
+      for (const [id, section] of [["trip-sales", tripSales], ["trip-pnl", pnl], ["lots", lots]]) {
         await section.screenshot({ path: `${artifactRoot}/${viewport.name}-${language}-${id}.png` });
       }
+
+      // Inventory economics detail for the export line, a dialog: its bridge
+      // takes the copies sold in Japan out before the real profit, and nothing
+      // in it runs wider than the sheet.
+      const exportLine = economics.locator(`text="${text.exportCard}" >> visible=true`).first();
+      await exportLine.click();
+      const sheet = page.getByRole("dialog");
+      await sheet.locator(`text=${text.japanStock} >> visible=true`).first().waitFor();
+      const sheetText = await sheet.innerText();
+      for (const figure of ["$29.00", "$17.00", "$12.00", text.japanShort]) {
+        assert(sheetText.includes(figure), `${stage}: economics detail lacks "${figure}"`);
+      }
+      const sheetWidth = await sheet.evaluate((d) => ({ scrollWidth: d.scrollWidth, clientWidth: d.clientWidth }));
+      assert(sheetWidth.scrollWidth <= sheetWidth.clientWidth + 1, `${stage}: economics detail is wider than its sheet ${JSON.stringify(sheetWidth)}`);
+      const sheetSpills = await spills(sheet);
+      assert(sheetSpills.length === 0, `${stage}: economics detail spills out of its box ${JSON.stringify(sheetSpills)}`);
+      await sheet.screenshot({ path: `${artifactRoot}/${viewport.name}-${language}-economics-detail.png` });
+      await page.keyboard.press("Escape");
+      await sheet.waitFor({ state: "hidden" });
 
       // Card detail: per source lot, purchase cost and overhead share per copy,
       // and what the copies on hand carry.

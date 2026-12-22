@@ -30,23 +30,38 @@ import {
   soldOverheadOf,
   type InventoryEconomicsRow,
 } from "./inventory-economics";
+import { fetchJapanSaleKeys, splitLine, type LineSplit } from "./japan-stock";
+import { JapanStockChip } from "./SalesTotals";
+import { saleKey } from "./sale-trip-overhead";
 
 const STATUS_FILTERS = ["all", "unsold", "partial", "sold"] as const;
 
 // The last figure of a line: the real profit of its sold copies, or, for a
 // line with nothing sold, the cost its unsold copies carry. A partly sold line
 // shows both, and a line with nothing sold and nothing on hand (written off)
-// shows its real profit, $0.00 with no sale. Each figure names its stage.
-function ProfitOrCarries({ row }: { row: InventoryEconomicsRow }) {
+// shows its real profit, $0.00 with no sale. Copies sold in Japan show their
+// margin as sold in Japan, apart from the real profit (japan-stock.ts).
+// When those sales could not be read and copies have sold, the real profit
+// is a dash: the line's profit_usd would include any margin sold in Japan.
+// Each figure names its stage.
+function ProfitOrCarries({ row, split }: { row: InventoryEconomicsRow; split: LineSplit | null }) {
   const { t } = useTranslation();
-  const sold = Number(row.qty_sold) > 0;
   const onHand = Number(row.qty_remaining) > 0;
-  const profit = Number(row.profit_usd);
+  const sold = Number(row.qty_sold) > 0;
+  const japanQty = split?.japanQty ?? 0;
+  const dollarSold = Number(row.qty_sold) - japanQty > 0;
+  // Nothing sold: profit_usd holds no sale, so it can be shown as it is.
+  const profit = split ? split.dollarProfit : sold ? null : Number(row.profit_usd);
   return (
     <>
-      {(sold || !onHand) && (
-        <span className={`block ${profit < 0 ? "text-destructive" : ""}`} title={t("figures.realProfitHint")}>
-          {t("figures.realProfit")} {money(profit)}
+      {(dollarSold || (!onHand && japanQty === 0)) && (
+        <span className={`block ${profit != null && profit < 0 ? "text-destructive" : ""}`} title={profit == null ? t("figures.japanUnknown") : t("figures.realProfitHint")}>
+          {t("figures.realProfit")} {profit == null ? "-" : money(profit)}
+        </span>
+      )}
+      {split && japanQty > 0 && (
+        <span className={`block ${split.japanProfit < 0 ? "text-destructive" : "text-sky-700 dark:text-sky-400"}`} title={t("figures.japanStockHint")}>
+          {t("figures.japanStock")} {money(split.japanProfit)}
         </span>
       )}
       {onHand && (
@@ -89,6 +104,8 @@ export default function InventoryEconomics({
   const [status, setStatus] = useState<StatusFilter>("all");
   const [selected, setSelected] =
     useState<InventoryEconomicsRow | null>(null);
+  // The sales made in Japan (japan-stock.ts); null when they could not be read.
+  const [japanKeys, setJapanKeys] = useState<ReadonlySet<string> | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -103,7 +120,11 @@ export default function InventoryEconomics({
       .order("line_key")
       .limit(1000);
     if (tripId != null) query = query.eq("trip_id", tripId);
-    const { data, error: queryError } = await query;
+    const [{ data, error: queryError }, keys] = await Promise.all([
+      query,
+      fetchJapanSaleKeys(supabase).catch(() => null),
+    ]);
+    setJapanKeys(keys);
     if (queryError) {
       setRows([]);
       setError(queryError.message);
@@ -137,17 +158,46 @@ export default function InventoryEconomics({
     () => inventoryEconomicsTotals(filtered),
     [filtered],
   );
+  const splitOf = useCallback(
+    (row: InventoryEconomicsRow) => (japanKeys ? splitLine(row, japanKeys) : null),
+    [japanKeys],
+  );
+  // The filtered lines' copies sold in Japan: their net proceeds and margin,
+  // kept out of the net proceeds and real profit sold for dollars.
+  const japanTotals = useMemo(() => {
+    if (!japanKeys) return null;
+    let net = 0;
+    let profit = 0;
+    for (const row of filtered) {
+      const split = splitLine(row, japanKeys);
+      net += split.japanNet;
+      profit += split.japanProfit;
+    }
+    return { net: Math.round(net * 100) / 100, profit: Math.round(profit * 100) / 100 };
+  }, [filtered, japanKeys]);
 
   // The three figures, for the filtered lines: purchase cost, overhead share
   // (trip travel and shipment costs), and the real profit of what sold; the
-  // unsold copies show the cost they carry instead.
+  // unsold copies show the cost they carry instead. Net proceeds and real
+  // profit count only the copies sold for dollars; the copies sold in Japan
+  // have their own tile: their release is per trip (trip P&L), not here.
+  // Unknown (a dash) when the sales made
+  // in Japan could not be read.
   const summary = [
     ["figures.purchaseCost", totals.purchaseCostUsd, "figures.purchaseCostHint"],
     ["figures.overheadShare", totals.overheadShareUsd, "figures.overheadShareHint"],
     ["figures.carries", totals.onHandCostUsd, "figures.carriesHint"],
-    ["inventoryEconomics.netProceeds", totals.netProceedsUsd, null],
-    ["figures.realProfit", totals.realProfitUsd, "figures.realProfitHint"],
+    ["inventoryEconomics.netProceedsDollars", japanTotals ? totals.netProceedsUsd - japanTotals.net : null, null],
+    ["inventoryEconomics.realProfitDollars", japanTotals ? totals.realProfitUsd - japanTotals.profit : null, "figures.realProfitHint"],
   ] as const;
+
+  const selectedSplit = selected ? splitOf(selected) : null;
+  // The detail's real profit: unknown (a dash) when the sales made in Japan
+  // could not be read and copies have sold, never profit_usd with them in.
+  const selectedProfit = !selected ? null
+    : selectedSplit ? selectedSplit.dollarProfit
+    : Number(selected.qty_sold) > 0 ? null
+    : Number(selected.profit_usd);
 
   return (
     <div className="space-y-4">
@@ -160,17 +210,28 @@ export default function InventoryEconomics({
         </p>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6" data-testid="economics-summary">
         {summary.map(([key, value, hint]) => (
           <Card key={key} size="sm">
-            <CardContent className="p-3" title={hint ? t(hint) : undefined}>
+            <CardContent className="p-3" title={value == null ? t("figures.japanUnknown") : hint ? t(hint) : undefined}>
               <div className="text-[11px] text-muted-foreground">
                 {t(key)}
               </div>
-              <div className="font-semibold tabular-nums">{money(value)}</div>
+              <div className="font-semibold tabular-nums">{value == null ? "-" : money(value)}</div>
             </CardContent>
           </Card>
         ))}
+        <Card size="sm" className="border border-dashed border-sky-600/60 bg-sky-600/5 ring-0">
+          <CardContent className="p-3" title={japanTotals ? t("figures.japanStockHint") : t("figures.japanUnknown")}>
+            <div className="text-[11px] text-muted-foreground">{t("figures.japanStock")}</div>
+            <div className="font-semibold tabular-nums">{japanTotals ? money(japanTotals.profit) : "-"}</div>
+            {japanTotals && (
+              <div className="text-[10px] text-muted-foreground">
+                {t("inventoryEconomics.japanStockNote", { net: money(japanTotals.net) })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
       </div>
 
       <div className="flex flex-col gap-2 sm:flex-row">
@@ -255,7 +316,7 @@ export default function InventoryEconomics({
                   {money(row.net_proceeds_usd)}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
-                  <ProfitOrCarries row={row} />
+                  <ProfitOrCarries row={row} split={splitOf(row)} />
                 </TableCell>
               </TableRow>
             ))}
@@ -294,10 +355,10 @@ export default function InventoryEconomics({
                 {row.qty_remaining}/{row.quantity} {t("inventoryEconomics.onHandQty")}
               </span>
             </span>
-            <span className="shrink-0 text-right text-xs tabular-nums">
+            <span className="max-w-[60%] shrink-0 text-right text-xs tabular-nums">
               <span className="block">{t("figures.purchaseCost")} {money(purchaseCostOf(row))}</span>
               <span className="block text-muted-foreground">{t("figures.overheadShare")} {money(overheadShareOf(row))}</span>
-              <ProfitOrCarries row={row} />
+              <ProfitOrCarries row={row} split={splitOf(row)} />
             </span>
           </button>
         ))}
@@ -428,15 +489,33 @@ export default function InventoryEconomics({
                         {money(soldOverheadOf(selected))}
                       </span>
                       <span aria-hidden="true">=</span>
-                      <span className="font-semibold" title={t("figures.realProfitHint")}>
-                        {t("figures.realProfit")}
+                      {selectedSplit && selectedSplit.japanQty > 0 ? (
+                        <>
+                          <span className="font-semibold">
+                            {t("inventoryEconomics.afterCosts")}
+                          </span>
+                          <span className="font-semibold tabular-nums">
+                            {money(selected.profit_usd)}
+                          </span>
+                          <span aria-hidden="true">-</span>
+                          <span title={t("figures.japanStockHint")}>
+                            {t("figures.japanStock")}
+                          </span>
+                          <span className="tabular-nums">
+                            {money(selectedSplit.japanProfit)}
+                          </span>
+                          <span aria-hidden="true">=</span>
+                        </>
+                      ) : null}
+                      <span className="font-semibold" title={selectedProfit == null ? t("figures.japanUnknown") : t("figures.realProfitHint")}>
+                        {selectedSplit && selectedSplit.japanQty > 0 ? t("inventoryEconomics.realProfitDollars") : t("figures.realProfit")}
                       </span>
                       <span className={`font-semibold tabular-nums ${
-                        Number(selected.profit_usd) < 0
+                        selectedProfit != null && selectedProfit < 0
                           ? "text-destructive"
                           : ""
-                      }`}>
-                        {money(selected.profit_usd)}
+                      }`} title={selectedProfit == null ? t("figures.japanUnknown") : undefined}>
+                        {selectedProfit == null ? "-" : money(selectedProfit)}
                       </span>
                     </div>
                     {selected.sale_activity.some(
@@ -464,6 +543,7 @@ export default function InventoryEconomics({
                             <span>{activity.sold_at} · ×{activity.quantity}</span>
                             <span className="tabular-nums" title={t("inventoryEconomics.afterPurchaseCostHint")}>
                               {t("inventoryEconomics.afterPurchaseCost")} {money(activity.profit_usd)}
+                              {japanKeys?.has(saleKey(selected.game, Number(activity.sale_id))) && <JapanStockChip />}
                             </span>
                           </div>
                           <div className="mt-1 text-muted-foreground">

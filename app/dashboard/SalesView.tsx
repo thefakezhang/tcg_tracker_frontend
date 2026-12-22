@@ -11,8 +11,10 @@ import ReceiptsDialog from "./Receipts";
 import { useSaleEditDialogs, type EditableSale } from "./SaleEditDialogs";
 import { bulkSaleLabel, type BulkSaleDetails } from "./trip/bulk-sale-model";
 import {
-  fetchSaleTripOverhead, figureMark, overheadOf, saleFigures, sumOverhead, type SaleFigures,
+  fetchSaleTripOverhead, figureMark, overheadOf, saleFigures, splitTotals, sumOverhead, type SaleFigures,
 } from "./sale-trip-overhead";
+import { fetchJapanBuyers, soldInJapan } from "./japan-stock";
+import { JapanStockChip, SalesTotals } from "./SalesTotals";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,7 +35,10 @@ import {
 // pencil: it is reversed from the trip Sales tab, never edited.
 // Each sale shows its purchase cost (the sale row's COGS), its overhead share
 // (trip travel and shipment costs) and the real profit after both
-// (sale-trip-overhead.ts, docs/real_profit.md).
+// (sale-trip-overhead.ts, docs/real_profit.md). A sale made in Japan is
+// marked: its yen bought Japanese stock, so the total counts only the sales
+// made for dollars and shows those apart; their margin is released per trip
+// as that stock sells, in the trip P&L (japan-stock.ts).
 const PAGE = 300; // sales per fetch; "Load more" raises it
 
 interface Sale extends EditableSale {
@@ -43,6 +48,7 @@ interface Sale extends EditableSale {
   sale_group: number | null;
   bulk: BulkSaleDetails | null; // count and platform of a bulk row
   overhead_usd: number | null; // trip travel and shipment share; null when it could not be read
+  japan: boolean; // made in Japan: kept out of the total (japan-stock.ts)
 }
 
 type LedgerRow = {
@@ -51,16 +57,21 @@ type LedgerRow = {
   leg: "import" | "export" | null; sold_at: string; quantity: number;
   gross_usd: number; fees_usd: number; cogs_usd: number; margin_usd: number;
   orig_currency: string; proceeds_orig: number; fx_rate_used: number; is_reverted: boolean;
-  lot_status: string | null;
+  lot_status: string | null; customer_id: number | null;
 };
 
 async function fetchGlobalSales(limit: number): Promise<{ sales: Sale[]; truncated: boolean }> {
   const supabase = createClient();
-  const { data, error } = await supabase
-    .from("sales_ledger_v")
-    .select("sale_id, kind, game, sale_group, regional_name, english_name, set_code, card_number, misc_info, variant_label, leg, sold_at, quantity, gross_usd, fees_usd, cogs_usd, margin_usd, orig_currency, proceeds_orig, fx_rate_used, is_reverted, lot_status")
-    .order("sold_at", { ascending: false })
-    .limit(limit);
+  // The buyers in Japan, to tell the sales made there; a failed read fails the
+  // view rather than count a sale in Japan as one for dollars.
+  const [japanBuyers, { data, error }] = await Promise.all([
+    fetchJapanBuyers(supabase),
+    supabase
+      .from("sales_ledger_v")
+      .select("sale_id, kind, game, sale_group, regional_name, english_name, set_code, card_number, misc_info, variant_label, leg, sold_at, quantity, gross_usd, fees_usd, cogs_usd, margin_usd, orig_currency, proceeds_orig, fx_rate_used, is_reverted, lot_status, customer_id")
+      .order("sold_at", { ascending: false })
+      .limit(limit),
+  ]);
   if (error) throw error;
   const rows = (data as LedgerRow[]) ?? [];
   const bulkIds = rows.filter((r) => r.kind === "bulk" && !r.is_reverted).map((r) => r.sale_id);
@@ -86,6 +97,7 @@ async function fetchGlobalSales(limit: number): Promise<{ sales: Sale[]; truncat
       sale_group: r.sale_group, lot_status: r.lot_status,
       bulk: r.kind === "bulk" ? bulkDetails.get(r.sale_id) ?? { sale_id: r.sale_id, card_count: null, platform_label: null } : null,
       overhead_usd: overheadOf(overhead, r.game, r.sale_id),
+      japan: soldInJapan(r, japanBuyers),
     } satisfies Sale));
   return { sales, truncated: rows.length >= limit };
 }
@@ -114,6 +126,7 @@ export default function SalesView() {
   type Event = {
     gid: string; items: Sale[]; game: string; sale_group: number | null; leg: "import" | "export"; sold_at: string;
     qty: number; gross: number; cogs: number; margin: number; overhead: number | null;
+    japan: boolean; // made in Japan (a lot is one buyer and one currency)
   };
   const events = useMemo<Event[]>(() => {
     const q = search.trim().toLowerCase();
@@ -132,30 +145,31 @@ export default function SalesView() {
       cogs: items.reduce((a, i) => a + Number(i.cogs_usd), 0),
       margin: items.reduce((a, i) => a + Number(i.margin_usd), 0),
       overhead: sumOverhead(items.map((i) => i.overhead_usd)),
+      japan: items.some((i) => i.japan),
     }));
   }, [sales, leg, search]);
 
-  const total = useMemo(() => {
-    const gross = events.reduce((a, e) => a + e.gross, 0);
-    const margin = events.reduce((a, e) => a + e.margin, 0);
-    const cogs = events.reduce((a, e) => a + e.cogs, 0);
-    return { gross, figures: saleFigures({ gross, cogs, margin }, sumOverhead(events.map((e) => e.overhead))) };
-  }, [events]);
+  // Sales made for dollars, and apart from them the sales made in Japan.
+  const totals = useMemo(() => splitTotals(events.flatMap((e) => e.items).map((i) => ({
+    gross: Number(i.gross_usd), cogs: Number(i.cogs_usd), margin: Number(i.margin_usd),
+    overhead: i.overhead_usd, japan: i.japan,
+  }))), [events]);
 
   // The three figures, side by side: purchase cost, overhead share (trip
   // travel and shipment costs) and the real profit after both. When the
   // overhead read failed the share shows "*" and the profit is the one after
   // purchase cost only, flagged, never passed off as the real profit.
   const mark = figureMark;
-  const figureCells = (f: SaleFigures) => (
+  const figureCells = (f: SaleFigures, japan: boolean) => (
     <>
       <TableCell className="whitespace-nowrap" title={t("figures.purchaseCostHint")}>{formatUsdWhole(f.purchaseCost)}</TableCell>
       <TableCell className="whitespace-nowrap" title={f.overheadKnown ? t("figures.overheadShareHint") : t("figures.overheadShareUnknown")}>
         {f.overheadShare === null ? "*" : formatUsdWhole(f.overheadShare)}
       </TableCell>
       <TableCell className={`whitespace-nowrap ${f.realProfit < 0 ? "text-destructive" : ""}`}
-        title={f.overheadKnown ? t("figures.realProfitHint") : t("figures.overheadUnknown")}>
+        title={japan ? t("figures.japanStockHint") : f.overheadKnown ? t("figures.realProfitHint") : t("figures.overheadUnknown")}>
         {formatUsdWhole(f.realProfit)} · {f.realProfitPct}%{mark(f)}
+        {japan && <JapanStockChip />}
       </TableCell>
     </>
   );
@@ -217,7 +231,7 @@ export default function SalesView() {
               </TableCell>
               <TableCell>{e.qty}</TableCell>
               <TableCell>{formatUsdWhole(e.gross)}</TableCell>
-              {figureCells(eventFigures(e))}
+              {figureCells(eventFigures(e), e.japan)}
               <TableCell className="text-right">
                 <span className="inline-flex items-center gap-0.5">
                   {e.items[0].kind !== "bulk" && (
@@ -240,7 +254,7 @@ export default function SalesView() {
                 <TableCell />
                 <TableCell>{s.quantity}</TableCell>
                 <TableCell>{formatUsdWhole(Number(s.gross_usd))}</TableCell>
-                {figureCells(saleRowFigures(s))}
+                {figureCells(saleRowFigures(s), s.japan)}
                 <TableCell />
               </TableRow>
             ))}
@@ -254,16 +268,7 @@ export default function SalesView() {
       </Table>
 
       <div className="flex items-center justify-between gap-2">
-        {events.length > 0 && (
-          <p className="text-sm font-medium">
-            {t(total.figures.overheadKnown ? "sales.totalSummary" : "sales.totalSummaryBeforeTravel", {
-              gross: formatUsdWhole(total.gross),
-              cost: formatUsdWhole(total.figures.purchaseCost),
-              overhead: formatUsdWhole(total.figures.overheadShare ?? 0),
-              profit: formatUsdWhole(total.figures.realProfit),
-            })}
-          </p>
-        )}
+        {events.length > 0 && <SalesTotals totals={totals} />}
         {data?.truncated && (
           <Button variant="outline" size="sm" disabled={isLoading} onClick={() => setLimit((l) => l + PAGE)}>
             {t("common.loadMore")}

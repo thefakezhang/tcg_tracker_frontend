@@ -53,6 +53,7 @@ import {
 import TheoreticalRoiSummary from "../TheoreticalRoiSummary";
 import ConsignmentControl from "./ConsignmentControl";
 import { type InventoryEconomicsRow } from "../inventory-economics";
+import { fetchJapanSaleKeys, splitLine } from "../japan-stock";
 import { useTrips } from "../TripContext";
 import { useOptionalSourcingNavigation } from "../SourcingNavigationContext";
 import { placeName, useStockPlaces } from "../shipments/use-stock-places";
@@ -257,6 +258,9 @@ export default function LotManager(props: LotManagerProps) {
   const [lotRoiLines, setLotRoiLines] = useState<RoiLine[]>([]);
   // Realized sale economics per lot line (gross sold / margin), keyed by line_key.
   const [econByLine, setEconByLine] = useState<Map<string, InventoryEconomicsRow>>(new Map());
+  // The sales made in Japan (japan-stock.ts), read with the lines; null when
+  // they could not be read.
+  const [japanKeys, setJapanKeys] = useState<ReadonlySet<string> | null>(null);
   const [legRoi, setLegRoi] = useState<RoiSummary | null>(null);
   const [viewMode, setViewMode] = useState<"list" | "grid">("list");
   useEffect(() => {
@@ -560,14 +564,19 @@ export default function LotManager(props: LotManagerProps) {
     // Realized sale economics for this lot's finalized lines (gross sold + margin).
     // Fetched here alongside the lines so a sale can never leave the realized
     // figures a render behind the quantities they came from.
-    const econRows = await selectAll<InventoryEconomicsRow>(
-      () => lotQuery(signal, () => supabase.from("inventory_economics_v").select(
-        "line_key, lot_line_id, quantity, qty_remaining, qty_sold, lifecycle_status, gross_usd, net_proceeds_usd, cogs_usd, profit_usd, on_hand_cost_usd",
-      ).eq("lot_id", lotId)),
-      ["line_key"],
-    );
+    const [econRows, japanKeys] = await Promise.all([
+      selectAll<InventoryEconomicsRow>(
+        () => lotQuery(signal, () => supabase.from("inventory_economics_v").select(
+          "line_key, game, lot_line_id, quantity, qty_remaining, qty_sold, lifecycle_status, gross_usd, net_proceeds_usd, cogs_usd, profit_usd, on_hand_cost_usd, trip_overhead_alloc_usd, shipment_overhead_alloc_usd, sale_activity",
+        ).eq("lot_id", lotId)),
+        ["line_key"],
+      ),
+      // Which of those sales were made in Japan, so their margin is shown as
+      // sold in Japan rather than as real profit.
+      fetchJapanSaleKeys(supabase).catch(() => null),
+    ]);
     signal.throwIfAborted();
-    return { lines: out, roiLines, economics: new Map(econRows.map((r) => [r.line_key, r])) };
+    return { lines: out, roiLines, economics: new Map(econRows.map((r) => [r.line_key, r])), japanKeys };
   }, []);
 
   const fetchCosts = useCallback(async (lotId: number, signal: AbortSignal) => {
@@ -598,6 +607,7 @@ export default function LotManager(props: LotManagerProps) {
       setLineReads((n) => n + 1);
       setLotRoiLines(snapshot.roiLines);
       setEconByLine(snapshot.economics);
+      setJapanKeys(snapshot.japanKeys);
     } catch (error) {
       if (current()) setLinesError(formatMutationError(error));
     } finally {
@@ -724,8 +734,11 @@ export default function LotManager(props: LotManagerProps) {
   // Realized sale for a finalized line: what its sold copies sold for and the
   // real profit after their purchase cost and overhead share
   // (inventory_economics_v.profit_usd), and what its unsold copies carry
-  // (on_hand_cost_usd: purchase cost plus overhead share). Distinct from
-  // lineRoi (theoretical mark-to-market on the UNSOLD copies).
+  // (on_hand_cost_usd: purchase cost plus overhead share). Copies sold in
+  // Japan show their margin as sold in Japan instead, never as real
+  // profit (japan-stock.ts); when those sales could not be read, the real
+  // profit is a dash, never profit_usd with them in. Distinct from lineRoi
+  // (theoretical mark-to-market on the UNSOLD copies).
   const lineEconomics = (ln: LotLine): InventoryEconomicsRow | null =>
     econByLine.get(roiLineKeyFromTable(ln.table, ln.line_id)) ?? null;
   const renderRealized = (ln: LotLine) => {
@@ -735,16 +748,38 @@ export default function LotManager(props: LotManagerProps) {
     const unsold = Number(r.qty_remaining) > 0 && Number(r.qty_sold) > 0;
     if (!sold) return null;
     const gross = Number(r.gross_usd);
-    const profit = Number(r.profit_usd);
-    const marginPct = gross > 0 ? (profit / gross) * 100 : null;
+    const split = japanKeys ? splitLine(r, japanKeys) : null;
+    const japanQty = split?.japanQty ?? 0;
+    const dollarSold = Number(r.qty_sold) - japanQty > 0;
+    const profit = split ? split.dollarProfit : null;
+    // Its share of gross; left out when some copies sold in Japan, whose
+    // gross is not the dollar sales'.
+    const marginPct = profit != null && japanQty === 0 && gross > 0 ? (profit / gross) * 100 : null;
     return (
       <div className="text-[11px] text-muted-foreground">
         {t("trips.soldFor")}: <span className="tabular-nums text-foreground">{formatUsd(gross)}</span>
-        {" · "}
-        <span title={t("figures.realProfitHint")}>{t("figures.realProfit")}</span>{" "}
-        <span className={`tabular-nums ${profit >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
-          {profit >= 0 ? "+" : ""}{formatUsd(profit)}{marginPct != null ? ` (${marginPct.toFixed(0)}%)` : ""}
-        </span>
+        {dollarSold && (
+          <>
+            {" · "}
+            <span title={profit == null ? t("figures.japanUnknown") : t("figures.realProfitHint")}>{t("figures.realProfit")}</span>{" "}
+            {profit == null ? (
+              <span className="tabular-nums" title={t("figures.japanUnknown")}>-</span>
+            ) : (
+              <span className={`tabular-nums ${profit >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+                {profit >= 0 ? "+" : ""}{formatUsd(profit)}{marginPct != null ? ` (${marginPct.toFixed(0)}%)` : ""}
+              </span>
+            )}
+          </>
+        )}
+        {split && japanQty > 0 && (
+          <>
+            {" · "}
+            <span title={t("figures.japanStockHint")}>{t("figures.japanStock")}</span>{" "}
+            <span className={`tabular-nums ${split.japanProfit >= 0 ? "text-sky-700 dark:text-sky-400" : "text-rose-600 dark:text-rose-400"}`}>
+              {split.japanProfit >= 0 ? "+" : ""}{formatUsd(split.japanProfit)}
+            </span>
+          </>
+        )}
         {unsold && (
           <>
             {" · "}

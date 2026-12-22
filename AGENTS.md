@@ -244,7 +244,9 @@ app/
     ReachOutView.tsx      # Customers who want cards currently in stock (customer_reachout_v)
     Receipts.tsx          # Generic receipt-photo gallery for any owning entity (polymorphic receipts table)
     ReviewQueueNavigationContext.tsx # One-shot {game, source} navigation target for the match review queue
-    SalesView.tsx         # All-sales history over sales_ledger_v with expandable groups and receipts; each sale shows purchase cost, overhead share and real profit (docs/real_profit.md)
+    SalesView.tsx         # All-sales history over sales_ledger_v with expandable groups and receipts; each sale shows purchase cost, overhead share and real profit (docs/real_profit.md); the total counts sales made for dollars, sales made in Japan apart
+    SalesTotals.tsx       # The total under a sales history (sold for dollars, then sold in Japan apart) and the "JP stock" mark
+    japan-stock.ts        # Which sales were made in Japan (yen, or a buyer located in Japan), their margin per leg, trip, line and segment, and each trip's release of it as its Japanese stock sells (#3473, docs/real_profit.md)
     sale-trip-overhead.ts # Each sale's overhead share, trip travel plus shipment costs (sales_ledger_trip_overhead_v, backend 000710, 000723), and the three figures built from it
     SealedBrowser.tsx     # Sealed tab browser (condition/edition/region dropdowns; no PSA/tier)
     SealedCurationView.tsx # Sealed adapter entry point for the shared image-curation workspace
@@ -263,7 +265,7 @@ app/
     TheoreticalRoiSummary.tsx # Shared mark-to-market rollup strip (leg strip, lot header, filtered totals)
     TripContext.tsx       # Trips state + activeTripId (0 = overview, negatives = standalone views, positive = a trip)
     TripDashboard.tsx     # Per-trip workspace: export/import/watchlist/sales/expenses/pnl/reachout tabs
-    TripsOverview.tsx     # All-trips table (trips_overview_v)
+    TripsOverview.tsx     # All-trips table (trips_overview_v): per trip and in the position strip, real profit and ROI on sales made for dollars plus the released margin sold in Japan, what is still in Japanese stock in its own column
     UidChip.tsx           # 8-hex uid prefix chip; one click copies the full uid
     UpcomingEventsStrip.tsx # Next two events within 90 days, in the dashboard header
     arrival-accounts.ts   # Pure Arrivals account logic: summary parsing, derived fallback, per-account grouping, remembered preferences
@@ -298,7 +300,7 @@ app/
       LotLocationStrip.tsx # Where one lot's cards are and the shipments carrying them
       lot-arrival.ts      # Arrival choice <-> trip_id / origin_place_id, what each choice press gives, currency default, rate check (pure)
       LotReceipts.tsx     # Receipt photos attached to an acquisition lot (private bucket)
-      PnlTab.tsx          # Per-trip P&L by leg (get_trip_pnl RPC)
+      PnlTab.tsx          # Per-trip P&L by leg (get_trip_pnl RPC): real profit on sales made for dollars plus the margin sold in Japan released as the Japanese stock sells, the rest on its own line
       SalesTab.tsx        # Records sale lots (shared/item expenses, allocation method), revenue-only bulk sales + history; one entry per card, condition picker in the sale dialogs
       sale-holdings.ts    # Folds per-leg holdings into one SaleCard per card with its conditions (SaleVariant), best first
       BulkSaleDialog.tsx  # Revenue-only bulk sale of untracked cards (record_bulk_sale, backend 000708)
@@ -733,6 +735,12 @@ The mutation sends both the displayed ledger balance and observed count so the b
 - Every card and sale view shows three figures side by side: the **purchase cost** (purchase plus the lot's shipping, tax and fees), the **overhead share** (trip travel plus the partner shipment share) and the **real profit** after both; a card not yet sold shows the cost it **carries** instead. Labels always name the stage, never a bare "profit".
 - The figures come from views that already exist (`sales_ledger_trip_overhead_v`, `inventory_economics_v`, `landed_overhead_alloc_v`, `inventory_theoretical_roi_v`); the books still expense travel and shipment costs when paid, so COGS and the GL leave the share out. `inventory_economics_v.landed_cost_usd` includes the share, so its purchase cost is landed cost less the share (`purchaseCostOf`).
 - See `docs/real_profit.md`.
+
+### Sold for dollars (backend #3473)
+
+- Profit figures count sales made for dollars. A sale made in Japan (paid in yen, or to a buyer whose location is in Japan) bought Japanese stock with its yen, so its margin is added to a trip's real profit only as that trip's import stock sells for dollars, pro rata by purchase cost (copies written off or sold in Japan left out of the stock), and the rest is shown as still in Japanese stock. A loss sold in Japan is counted at once. Every "Sold in Japan" figure names its stage. Totals over a set of sales or lines count dollar sales only and say so. A $0 write-off stays with the dollars.
+- `app/dashboard/japan-stock.ts` is the one place that decides; never re-derive it in a screen. A screen that cannot read the sales made in Japan shows a dash and says so, never the figure that adds both.
+- No GL or booking change: it only decides which line a margin is shown on. See `docs/real_profit.md`, "Sold for dollars".
 
 ### Card Index link worklist (Needs IDs)
 

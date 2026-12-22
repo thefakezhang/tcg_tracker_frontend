@@ -235,8 +235,11 @@ interface SaleFeedback {
   lineId: number | null;
   error: string | null;
   // profitUsd is the real profit when overheadUsd is known, and the profit
-  // after purchase cost only when the share could not be read (null).
-  done: { profitUsd: number; costUsd: number; overheadUsd: number | null } | null;
+  // after purchase cost only when the share could not be read (null). A sale
+  // in yen was made in Japan: its margin becomes real profit only as the
+  // Japanese stock it bought sells, so it is never called real profit here
+  // (japan-stock.ts).
+  done: { profitUsd: number; costUsd: number; overheadUsd: number | null; japan: boolean } | null;
 }
 
 interface CardDetails {
@@ -1026,6 +1029,7 @@ export default function CardDetailModal({
                 profitUsd: share == null ? margin : Math.round((margin - share) * 100) / 100,
                 costUsd: Number(row?.cogs_usd ?? 0),
                 overheadUsd: share,
+                japan: sellCcy.toUpperCase() === "JPY",
               },
             });
           };
@@ -1132,7 +1136,13 @@ export default function CardDetailModal({
               ))}
               {sellDone && (
                 <div role="status" className="text-emerald-600 dark:text-emerald-400">
-                  {sellDone.overheadUsd == null
+                  {sellDone.japan
+                    ? t(sellDone.overheadUsd == null ? "inventory.sellDoneJapanBeforeOverhead" : "inventory.sellDoneJapan", {
+                        profit: formatUsd(sellDone.profitUsd),
+                        cost: formatUsd(sellDone.costUsd),
+                        overhead: formatUsd(sellDone.overheadUsd ?? 0),
+                      })
+                    : sellDone.overheadUsd == null
                     ? t("inventory.sellDoneBeforeOverhead", {
                         profit: formatUsd(sellDone.profitUsd),
                         cost: formatUsd(sellDone.costUsd),

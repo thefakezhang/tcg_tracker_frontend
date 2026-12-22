@@ -40,8 +40,10 @@ import TcgplayerImportDialog, { type TcgImportEntry } from "./TcgplayerImportDia
 import BulkSaleDialog from "./BulkSaleDialog";
 import { bulkSaleLabel, type BulkSaleDetails } from "./bulk-sale-model";
 import {
-  fetchAllSaleTripOverhead, figureMark, overheadOf, saleFigures, sumOverhead, type SaleFigures,
+  fetchAllSaleTripOverhead, figureMark, overheadOf, saleFigures, splitTotals, sumOverhead, type SaleFigures,
 } from "../sale-trip-overhead";
+import { japanBuyersOf, soldInJapan } from "../japan-stock";
+import { JapanStockChip, SalesTotals } from "../SalesTotals";
 import { type MatchableHolding } from "./tcgplayer-collection-match";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
@@ -110,6 +112,9 @@ interface SaleRow {
   sourceFactLot: boolean;
   lot_status: string | null; // sale_lots.status: finalized lots edit via edit_lot_sale
   bulk: BulkSaleDetails | null; // bulk_sales count and platform, for a bulk row
+  // Made in Japan (japan-stock.ts): its yen bought Japanese stock, so it
+  // is marked and kept out of the total. Set from the buyers' locations.
+  japan: boolean;
 }
 
 // A row of sales_ledger_v (migration 085).
@@ -123,7 +128,7 @@ type LedgerSaleRow = {
   lot_status: string | null;
 };
 
-type CustomerLite = { customer_id: number; name: string };
+type CustomerLite = { customer_id: number; name: string; location: string | null };
 const SALE_EXPENSE_CATEGORIES: SaleExpenseCategory[] = [
   "platform_fee",
   "shipping",
@@ -183,6 +188,10 @@ export default function SalesTab({ tripId }: { tripId: number }) {
   const [fees, setFees] = useState("0");
   const [soldAt, setSoldAt] = useState(new Date().toISOString().slice(0, 10));
   const [customers, setCustomers] = useState<CustomerLite[]>([]);
+  // Whether the buyers were read: null while loading, false when the read
+  // failed. Until they are, a sale to a buyer in Japan cannot be told apart,
+  // so the history shows no total.
+  const [customersRead, setCustomersRead] = useState<boolean | null>(null);
   const [saleCustomerId, setSaleCustomerId] = useState<number | null>(null);
   const [lotCustomerId, setLotCustomerId] = useState<number | null>(null);
   // Edit a committed sale / lot in place - dialogs + RPC logic shared with the
@@ -343,6 +352,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
         bulk: r.kind === "bulk" ? bulkDetails.get(r.sale_id) ?? { sale_id: r.sale_id, card_count: null, platform_label: null } : null,
         overhead_usd: share,
         shown: saleFigures({ gross: Number(r.gross_usd), cogs: Number(r.cogs_usd), margin: Number(r.margin_usd) }, share),
+        japan: false, // set against the buyers when the history renders
       };
       });
     live.sort((a, b) => (a.sold_at < b.sold_at ? 1 : -1));
@@ -351,8 +361,9 @@ export default function SalesTab({ tripId }: { tripId: number }) {
 
   const fetchCustomers = useCallback(async () => {
     const supabase = createClient();
-    const { data } = await supabase.from("customers").select("customer_id, name").order("name");
+    const { data, error } = await supabase.from("customers").select("customer_id, name, location").order("name");
     setCustomers((data as CustomerLite[]) ?? []);
+    setCustomersRead(!error);
   }, []);
 
   // Condition codes and tiers, to name each condition and order them best first.
@@ -670,7 +681,10 @@ export default function SalesTab({ tripId }: { tripId: number }) {
   const marginText = (f: SaleFigures, fmt: (n: number) => string = formatUsd) => `${fmt(f.realProfit)} · ${f.realProfitPct}%${mark(f)}`;
   const costTitle = () => t("figures.purchaseCostHint");
   const overheadTitle = (f: SaleFigures) => (f.overheadKnown ? t("figures.overheadShareHint") : t("figures.overheadShareUnknown"));
-  const marginTitle = (f: SaleFigures) => (f.overheadKnown ? t("figures.realProfitHint") : t("figures.overheadUnknown"));
+  const marginTitle = (f: SaleFigures, japan = false) => (japan ? t("figures.japanStockHint") : f.overheadKnown ? t("figures.realProfitHint") : t("figures.overheadUnknown"));
+  // A sale made in Japan names its last figure for where it is: in Japanese
+  // stock, not real profit.
+  const profitLabel = (japan: boolean) => t(japan ? "figures.japanStock" : "figures.realProfit");
   const negative = (f: SaleFigures) => (f.realProfit < 0 ? "text-destructive" : "");
   // One labelled line for the cards: each figure names its stage.
   const figuresLine = (f: SaleFigures, fmt: (n: number) => string = formatUsd) => (
@@ -680,9 +694,15 @@ export default function SalesTab({ tripId }: { tripId: number }) {
     </span>
   );
   // A bulk row has no card to name; it reads "Bulk · 251 cards · <platform>".
-  const namedSales = useMemo(() => sales.map((s) => (s.kind === "bulk"
-    ? { ...s, name: bulkSaleLabel(s.bulk ?? undefined, { bulk: t("sales.bulkName"), cards: (n) => t("sales.bulkCards", { n }) }) }
-    : s)), [sales, t]);
+  // Each sale is checked against the buyers in Japan here, so attributing a
+  // sale to a buyer moves it at once.
+  const japanBuyers = useMemo(() => japanBuyersOf(customers), [customers]);
+  const namedSales = useMemo(() => sales.map((s) => {
+    const japan = soldInJapan(s, japanBuyers);
+    return s.kind === "bulk"
+      ? { ...s, japan, name: bulkSaleLabel(s.bulk ?? undefined, { bulk: t("sales.bulkName"), cards: (n) => t("sales.bulkCards", { n }) }) }
+      : { ...s, japan };
+  }), [sales, t, japanBuyers]);
   const sortedSales = useMemo(() => {
     const qy = hSearch.trim().toLowerCase();
     // s.name already embeds set code + card number via cardMeta, so one
@@ -711,6 +731,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
     reverted: boolean; isLot: boolean; customer_id: number | null;
     sourceFactLot: boolean;
     bulk: boolean; // a revenue-only bulk sale: no edit, no receipts, buyer fixed
+    japan: boolean; // made in Japan (a lot is one buyer and one currency)
   };
   const saleEvents = useMemo<SaleEvent[]>(() => {
     const map = new Map<string, SaleRow[]>();
@@ -738,9 +759,16 @@ export default function SalesTab({ tripId }: { tripId: number }) {
         customer_id: items[0].customer_id,
         sourceFactLot: items.some((item) => item.sourceFactLot),
         bulk: items[0].kind === "bulk",
+        japan: items.some((item) => item.japan),
       };
     });
   }, [sortedSales]);
+  // The history's total: the sales made for dollars, and apart from them the
+  // sales made in Japan, over what the search shows.
+  const historyTotals = useMemo(() => splitTotals(sortedSales.map((s) => ({
+    gross: Number(s.gross_usd), cogs: Number(s.cogs_usd), margin: Number(s.margin_usd),
+    overhead: s.overhead_usd, japan: s.japan,
+  }))), [sortedSales]);
 
   // One batch lookup of attachment counts for the visible sales, so each
   // paperclip shows how many receipts are on that sale without opening it
@@ -1149,7 +1177,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                   <div className="mt-1 space-y-0.5 text-xs tabular-nums">
                     <div className="flex flex-wrap gap-x-2">
                       <span title={t("trips.saleGross")}>{formatUsdWhole(ev.gross)}</span>
-                      <span className={negative(ev.shown)} title={marginTitle(ev.shown)}>{t("figures.realProfit")} {marginText(ev.shown, formatUsdWhole)}</span>
+                      <span className={negative(ev.shown)} title={marginTitle(ev.shown, ev.japan)}>{profitLabel(ev.japan)} {marginText(ev.shown, formatUsdWhole)}</span>
                     </div>
                     <div className="text-muted-foreground">{figuresLine(ev.shown, formatUsdWhole)}</div>
                   </div>
@@ -1196,7 +1224,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                       <div className="flex flex-wrap justify-end gap-x-2 tabular-nums">
                         <span className="text-muted-foreground" title={costTitle()}>{t("figures.purchaseShort")} {costText(s.shown)}</span>
                         <span className="text-muted-foreground" title={overheadTitle(s.shown)}>{t("figures.overheadShort")} {overheadText(s.shown)}</span>
-                        <span className={negative(s.shown)} title={marginTitle(s.shown)}>{t("figures.realProfit")} {formatUsd(s.shown.realProfit)}{mark(s.shown)}</span>
+                        <span className={negative(s.shown)} title={marginTitle(s.shown, s.japan)}>{profitLabel(s.japan)} {formatUsd(s.shown.realProfit)}{mark(s.shown)}</span>
                       </div>
                     </div>
                   ))}
@@ -1223,7 +1251,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-3 text-sm">
                     <span className="tabular-nums">{formatUsdWhole(ev.gross)}</span>
-                    <span className={`tabular-nums ${negative(ev.shown)}`} title={marginTitle(ev.shown)}>{t("figures.realProfit")} {marginText(ev.shown, formatUsdWhole)}</span>
+                    <span className={`tabular-nums ${negative(ev.shown)}`} title={marginTitle(ev.shown, ev.japan)}>{profitLabel(ev.japan)} {marginText(ev.shown, formatUsdWhole)}</span>
                     {ev.reverted ? (
                       <span className="text-xs text-muted-foreground">{t("trips.reverted")}</span>
                     ) : (
@@ -1291,8 +1319,9 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                           <span className="hidden w-20 whitespace-nowrap text-right text-muted-foreground sm:inline-block" title={overheadTitle(s.shown)}>{overheadText(s.shown)}</span>
                           {/* A phone labels the figure and lets it wrap; from sm up it
                               keeps the column's fixed width under its header. */}
-                          <span className={`text-right sm:w-28 sm:whitespace-nowrap ${negative(s.shown)}`} title={marginTitle(s.shown)}>
-                            <span className="sm:hidden">{t("figures.realProfit")} </span>{marginText(s.shown)}
+                          <span className={`text-right sm:w-28 sm:whitespace-nowrap ${negative(s.shown)}`} title={marginTitle(s.shown, s.japan)}>
+                            <span className="sm:hidden">{profitLabel(s.japan)} </span>{marginText(s.shown)}
+                            {s.japan && <span className="hidden sm:inline"><JapanStockChip /></span>}
                           </span>
                           {voidButton(s)}
                         </span>
@@ -1333,7 +1362,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                   <span>−{overheadText(s.shown)}</span>
                 </div>
                 <div className="flex items-center justify-between gap-1 text-xs">
-                  <span className={negative(s.shown)} title={marginTitle(s.shown)}>{t("figures.realProfit")} {marginText(s.shown)}</span>
+                  <span className={negative(s.shown)} title={marginTitle(s.shown, s.japan)}>{profitLabel(s.japan)} {marginText(s.shown)}</span>
                   {voidButton(s)}
                 </div>
               </CardContent>
@@ -1365,7 +1394,9 @@ export default function SalesTab({ tripId }: { tripId: number }) {
               <TableCell>{formatUsd(s.gross_usd)}</TableCell>
               <TableCell title={costTitle()}>{costText(s.shown)}</TableCell>
               <TableCell title={overheadTitle(s.shown)}>{overheadText(s.shown)}</TableCell>
-              <TableCell className={negative(s.shown)} title={marginTitle(s.shown)}>{formatUsd(s.shown.realProfit)}{mark(s.shown)}</TableCell>
+              <TableCell className={`whitespace-nowrap ${negative(s.shown)}`} title={marginTitle(s.shown, s.japan)}>
+                {formatUsd(s.shown.realProfit)}{mark(s.shown)}{s.japan && <JapanStockChip />}
+              </TableCell>
               <TableCell className={negative(s.shown)}>{s.shown.realProfitPct}%{mark(s.shown)}</TableCell>
               <TableCell>{voidButton(s)}</TableCell>
             </TableRow>
@@ -1375,6 +1406,10 @@ export default function SalesTab({ tripId }: { tripId: number }) {
           )}
         </TableBody>
       </Table>
+      )}
+      {sortedSales.length > 0 && customersRead === true && <SalesTotals totals={historyTotals} />}
+      {sortedSales.length > 0 && customersRead === false && (
+        <p className="text-xs text-muted-foreground">{t("figures.japanUnknown")}</p>
       )}
 
       <Dialog open={!!sel} onOpenChange={(o) => !o && setSel(null)}>

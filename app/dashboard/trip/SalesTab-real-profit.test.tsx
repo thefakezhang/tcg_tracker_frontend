@@ -22,7 +22,10 @@ vi.mock("@/lib/supabase/client", () => ({
         if (table === "inventory_holdings_v") return [];
         if (table === "exchange_rates") return [{ from_currency: "JPY", to_currency: "USD", rate: 0.0067 }];
         if (table === "conditions") return [{ condition_id: 1, code: "NM", tier: 1 }];
-        if (table === "customers") return [{ customer_id: 49, name: "eBay" }];
+        if (table === "customers") return [
+          { customer_id: 49, name: "eBay", location: null },
+          { customer_id: 70, name: "Fixture Shop", location: "Tokyo" },
+        ];
         if (table === "sales_ledger_v") return transport.ledger;
         if (table === "sales_ledger_trip_overhead_v") return transport.overhead;
         if (table === "sale_lots" || table === "bulk_sales") return [];
@@ -98,6 +101,25 @@ describe("Sales history shows purchase cost, overhead share and real profit", ()
     expect(screen.getByText("$15.00")).toBeTruthy();
     expect(screen.getByText("$5.00")).toBeTruthy();
     expect(screen.getByText("8.3%")).toBeTruthy();
+  });
+
+  it("totals the sales made for dollars, and keeps the sales made in Japan apart", async () => {
+    // Invented: a yen sale, and a dollar sale to a shop located in Tokyo.
+    transport.ledger = [
+      SALE,
+      { ...SALE, sale_id: 12, regional_name: "Fixture Yen", gross_usd: 100, fees_usd: 0, cogs_usd: 70, margin_usd: 30, orig_currency: "JPY", customer_id: null },
+      { ...SALE, sale_id: 13, regional_name: "Fixture Tokyo", gross_usd: 40, fees_usd: 0, cogs_usd: 30, margin_usd: 10, customer_id: 70 },
+    ];
+    await renderTab();
+    expect(await screen.findByText("Sold for dollars: $60 gross · $30 purchase cost · $15 overhead share · $5 real profit")).toBeTruthy();
+    expect(screen.getByText("Sold in Japan, not in the total (released per trip as its Japanese stock sells): $140 gross · $40 after purchase cost and overhead share")).toBeTruthy();
+    // Their last figure says where it is, never "Real profit".
+    expect(screen.getByText("Sold in Japan, after purchase cost and overhead share $30 · 30%")).toBeTruthy();
+    expect(screen.getByText("Sold in Japan, after purchase cost and overhead share $10 · 25%")).toBeTruthy();
+    expect(screen.getByText("Real profit $5 · 8.3%")).toBeTruthy();
+    // The by-card table marks them in the real profit column.
+    fireEvent.click(screen.getByRole("tab", { name: "By card" }));
+    expect(await screen.findAllByText("Sold in JP")).toHaveLength(2);
   });
 
   it("treats a sale with no overhead row as shouldering none", async () => {

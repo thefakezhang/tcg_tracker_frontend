@@ -574,3 +574,26 @@ describe("A line's overhead share", () => {
     expect(read.searchParams.get("order")).toBe("game.asc,line_id.asc");
   });
 });
+
+// A sold line's real profit leaves out its copies sold in Japan
+// (japan-stock.ts, backend #3473). When the buyers cannot be read, which
+// sales were made in Japan is unknown, and the line's profit_usd may hold
+// their margin: the real profit is a dash, never that figure.
+describe("A sold line's real profit", () => {
+  it("shows the profit of the copies sold for dollars once the sales made in Japan are known", async () => {
+    mount();
+    const row = (await screen.findByText(/Card A/)).closest("tr")!;
+    await waitFor(() => expect(row.textContent).toContain("Real profit +$10.00"));
+  });
+
+  it("shows a dash when the buyers read fails", async () => {
+    route((url) => (url.pathname.endsWith("/customers")
+      ? Promise.resolve(response({ code: "XX000", message: "internal error" }, 500))
+      : undefined));
+    mount();
+    const row = (await screen.findByText(/Card A/)).closest("tr")!;
+    await waitFor(() => expect(row.textContent).toContain("Real profit -"));
+    // The line's profit_usd, $10.00, is not shown as its real profit.
+    expect(row.textContent).not.toContain("+$10.00");
+  });
+});
