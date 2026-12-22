@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  fetchAllSaleTripOverhead, fetchSaleTripOverhead, loadedFigures, saleKey, shownFigures, sumTravel, travelOf,
+  fetchAllSaleTripOverhead, fetchSaleTripOverhead, figureMark, overheadOf, saleFigures, saleKey, sumOverhead,
 } from "./sale-trip-overhead";
 
-type Row = { game: string; sale_id: number; trip_overhead_alloc_usd: string };
+type Row = { game: string; sale_id: number; overhead_alloc_usd: string };
 
 // A PostgREST stand-in that honours eq/in/range and clamps every response at
 // `cap` rows, the way the real server clamps at max_rows without saying so.
@@ -37,55 +37,52 @@ function fakeClient(rows: Row[], opts: { cap?: number; fail?: boolean } = {}) {
   };
 }
 
-describe("loadedFigures", () => {
-  it("adds the travel share to COGS and takes it from the margin, in cents", () => {
-    // $60 gross, $30 COGS, $20 margin after $10 fees; $15 of travel.
-    expect(loadedFigures({ gross: 60, cogs: 30, margin: 20 }, 15)).toEqual({ cost: 45, margin: 5, marginPct: 8.3 });
-    expect(loadedFigures({ gross: 0.3, cogs: 0.1, margin: 0.2 }, 0.1)).toEqual({ cost: 0.2, margin: 0.1, marginPct: 33.3 });
+// Invented figures throughout.
+describe("saleFigures", () => {
+  it("puts the purchase cost, the overhead share and the real profit side by side", () => {
+    // $60 gross, $10 fees, $30 purchase cost: $20 after purchase cost; $15 of
+    // overhead leaves $5 of real profit, 8.3% of gross.
+    expect(saleFigures({ gross: 60, cogs: 30, margin: 20 }, 15)).toEqual({
+      purchaseCost: 30, overheadShare: 15, realProfit: 5, realProfitPct: 8.3, overheadKnown: true,
+    });
+    expect(saleFigures({ gross: 0.3, cogs: 0.1, margin: 0.2 }, 0.1).realProfit).toBe(0.1);
   });
 
-  it("leaves a sale with no travel at its plain figures", () => {
-    expect(loadedFigures({ gross: 40, cogs: 10, margin: 25 }, 0)).toEqual({ cost: 10, margin: 25, marginPct: 62.5 });
+  it("leaves a sale with no overhead at its profit after purchase cost", () => {
+    expect(saleFigures({ gross: 40, cogs: 10, margin: 25 }, 0)).toMatchObject({ overheadShare: 0, realProfit: 25, realProfitPct: 62.5 });
   });
 
-  it("is unknown, not zero, when the travel share is unknown", () => {
-    expect(loadedFigures({ gross: 40, cogs: 10, margin: 25 }, null)).toBeNull();
+  it("flags the profit as before overhead when the share is unknown, never as real", () => {
+    const f = saleFigures({ gross: 40, cogs: 10, margin: 25 }, null);
+    expect(f).toEqual({ purchaseCost: 10, overheadShare: null, realProfit: 25, realProfitPct: 62.5, overheadKnown: false });
+    expect(figureMark(f)).toBe("*");
+    expect(figureMark(saleFigures({ gross: 40, cogs: 10, margin: 25 }, 5))).toBe("");
+    expect(saleFigures({ gross: 0, cogs: 0, margin: 0 }, null).realProfitPct).toBe(0);
   });
 
   it("can go negative, which is the point of showing it", () => {
-    expect(loadedFigures({ gross: 20, cogs: 15, margin: 3 }, 5)?.margin).toBe(-2);
+    expect(saleFigures({ gross: 20, cogs: 15, margin: 3 }, 5).realProfit).toBe(-2);
   });
 });
 
-describe("shownFigures", () => {
-  it("is the fully loaded figure when the travel share is known", () => {
-    expect(shownFigures({ gross: 60, cogs: 30, margin: 20 }, 15)).toEqual({ cost: 45, margin: 5, marginPct: 8.3, travelKnown: true });
-  });
-
-  it("falls back to the figures before travel, flagged, when it is not", () => {
-    expect(shownFigures({ gross: 60, cogs: 30, margin: 20 }, null)).toEqual({ cost: 30, margin: 20, marginPct: 33.3, travelKnown: false });
-    expect(shownFigures({ gross: 0, cogs: 0, margin: 0 }, null).marginPct).toBe(0);
-  });
-});
-
-describe("travelOf and sumTravel", () => {
+describe("overheadOf and sumOverhead", () => {
   const map = new Map([[saleKey("pokemon", 7), 12.5]]);
-  it("reads a row, treats a missing row as no travel, and a failed read as unknown", () => {
-    expect(travelOf(map, "pokemon", 7)).toBe(12.5);
-    expect(travelOf(map, "pokemon", 8)).toBe(0);
-    expect(travelOf(map, "mtg", 7)).toBe(0);
-    expect(travelOf(null, "pokemon", 7)).toBeNull();
+  it("reads a row, treats a missing row as no overhead, and a failed read as unknown", () => {
+    expect(overheadOf(map, "pokemon", 7)).toBe(12.5);
+    expect(overheadOf(map, "pokemon", 8)).toBe(0);
+    expect(overheadOf(map, "mtg", 7)).toBe(0);
+    expect(overheadOf(null, "pokemon", 7)).toBeNull();
   });
-  it("sums a lot's travel, and is unknown if any member is", () => {
-    expect(sumTravel([0.1, 0.2, 0])).toBe(0.3);
-    expect(sumTravel([1, null])).toBeNull();
-    expect(sumTravel([])).toBe(0);
+  it("sums a lot's overhead, and is unknown if any member is", () => {
+    expect(sumOverhead([0.1, 0.2, 0])).toBe(0.3);
+    expect(sumOverhead([1, null])).toBeNull();
+    expect(sumOverhead([])).toBe(0);
   });
 });
 
-describe("fetching the travel share", () => {
-  const rows: Row[] = Array.from({ length: 5 }, (_, i) => ({ game: "pokemon", sale_id: i + 1, trip_overhead_alloc_usd: `${i + 1}.25` }));
-  rows.push({ game: "mtg", sale_id: 1, trip_overhead_alloc_usd: "9.00" });
+describe("fetching the overhead share", () => {
+  const rows: Row[] = Array.from({ length: 5 }, (_, i) => ({ game: "pokemon", sale_id: i + 1, overhead_alloc_usd: `${i + 1}.25` }));
+  rows.push({ game: "mtg", sale_id: 1, overhead_alloc_usd: "9.00" });
 
   it("pages the whole view past a row cap", async () => {
     const map = await fetchAllSaleTripOverhead(fakeClient(rows, { cap: 2 }));

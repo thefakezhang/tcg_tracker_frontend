@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useTranslation } from "@/lib/i18n";
 import { useTrips } from "./TripContext";
 import { formatUsd, formatUsdWhole } from "@/lib/money";
+import { fetchTravelOnUnsold } from "./trip-travel";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
@@ -70,6 +71,7 @@ export default function TripsOverview() {
   const { setActiveTripId } = useTrips();
   const [rows, setRows] = useState<OverviewRow[]>([]);
   const [pos, setPos] = useState<Position | null>(null);
+  const [travelUnsold, setTravelUnsold] = useState<Map<number, number> | null>(null);
 
   const fetchRows = useCallback(async () => {
     const supabase = createClient();
@@ -77,7 +79,9 @@ export default function TripsOverview() {
       .from("trips_overview_v")
       .select("trip_id, name, status, export_revenue_usd, export_profit_usd, import_realized_margin_usd, expenses_usd, realized_net_usd, roi_pct");
     setRows((data as OverviewRow[]) ?? []);
-    setPos(await fetchPosition());
+    const [position, travel] = await Promise.all([fetchPosition(), fetchTravelOnUnsold(supabase)]);
+    setPos(position);
+    setTravelUnsold(travel);
   }, []);
 
   useEffect(() => { fetchRows(); }, [fetchRows]);
@@ -111,6 +115,9 @@ export default function TripsOverview() {
             <TableHead className="text-right">{t("trips.colExportProfit")}</TableHead>
             <TableHead className="text-right">{t("trips.colImportMargin")}</TableHead>
             <TableHead className="text-right">{t("trips.colExpenses")}</TableHead>
+            {travelUnsold && (
+              <TableHead className="text-right" title={t("trips.colTravelUnsoldHint")}>{t("trips.colTravelUnsold")}</TableHead>
+            )}
             <TableHead className="text-right">{t("trips.colNet")}</TableHead>
             <TableHead className="text-right">{t("trips.colRoi")}</TableHead>
           </TableRow>
@@ -127,6 +134,11 @@ export default function TripsOverview() {
               <TableCell className="text-right">{formatUsd(Number(r.export_profit_usd))}</TableCell>
               <TableCell className="text-right">{formatUsd(Number(r.import_realized_margin_usd))}</TableCell>
               <TableCell className="text-right">{formatUsd(Number(r.expenses_usd))}</TableCell>
+              {travelUnsold && (
+                <TableCell className="text-right text-muted-foreground" title={t("trips.colTravelUnsoldHint")}>
+                  {formatUsd(travelUnsold.get(r.trip_id) ?? 0)}
+                </TableCell>
+              )}
               <TableCell className={`text-right ${r.realized_net_usd < 0 ? "text-destructive" : ""}`}>
                 {formatUsd(Number(r.realized_net_usd))}
               </TableCell>
@@ -134,7 +146,7 @@ export default function TripsOverview() {
             </TableRow>
           ))}
           {rows.length === 0 && (
-            <TableRow><TableCell colSpan={7} className="text-muted-foreground">{t("trips.noTrips")}</TableCell></TableRow>
+            <TableRow><TableCell colSpan={travelUnsold ? 8 : 7} className="text-muted-foreground">{t("trips.noTrips")}</TableCell></TableRow>
           )}
         </TableBody>
       </Table>

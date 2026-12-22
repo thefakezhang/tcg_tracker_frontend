@@ -7,18 +7,22 @@ import type { CardRowData, LocationInfo } from "./use-card-data";
 type Row = Record<string, unknown>;
 type Read = {
   table: string; columns: string; cardId: string; signal?: AbortSignal;
-  done: boolean; resolve: (result: { data: unknown; error: null }) => void;
+  done: boolean; resolve: (result: { data: unknown; error: { message: string } | null }) => void;
 };
 const mock = vi.hoisted(() => ({
   game: "pokemon" as "pokemon" | "mtg",
   ownedVersion: 0,
   sourceLeg: "import" as "import" | "export",
+  // The source lines' overhead read fails (e.g. a statement timeout).
+  economicsFails: false,
+  // What the read-back of a recorded sale's overhead share answers.
+  saleOverhead: { data: null, error: null } as { data: unknown; error: { message: string } | null },
   bumpInventory: vi.fn(),
   reads: [] as Read[],
   rpc: vi.fn(),
   rates: vi.fn(), locations: vi.fn(), conditions: vi.fn(), refresh: vi.fn(),
 }));
-vi.mock("@/lib/i18n", () => ({ useTranslation: () => ({ t: (key: string, params?: Record<string, unknown>) => key === "inventory.sellDone" ? `${key}: ${params?.margin}` : key }) }));
+vi.mock("@/lib/i18n", () => ({ useTranslation: () => ({ t: (key: string, params?: Record<string, unknown>) => key.startsWith("inventory.sellDone") ? `${key}: ${params?.profit}` : key }) }));
 vi.mock("./LanguageContext", () => ({ useLanguage: () => ({ language: "en" }) }));
 vi.mock("./GameContext", () => ({ useGame: () => ({ activeGame: mock.game }) }));
 vi.mock("./CurrencyContext", () => ({ useCurrency: () => ({ displayCurrency: "none", convertPrice: (price: number) => ({ price, symbol: "$" }) }) }));
@@ -29,7 +33,7 @@ vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({
   rpc: mock.rpc,
   from: (table: string) => {
     let resolve!: Read["resolve"];
-    const pending = new Promise<{ data: unknown; error: null }>((done) => { resolve = done; });
+    const pending = new Promise<{ data: unknown; error: { message: string } | null }>((done) => { resolve = done; });
     const read: Read = { table, columns: "", cardId: "", done: false, resolve };
     const query = {
       select: (columns: string) => { read.columns = columns; return query; },
@@ -37,8 +41,10 @@ vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({
       gt: () => query, gte: () => query, order: () => query, maybeSingle: () => query,
       // Deliberately ignore abort: fencing must work even if a transport finishes late.
       abortSignal: (signal: AbortSignal) => { read.signal = signal; return query; },
-      then: (fulfilled: (result: { data: unknown; error: null }) => unknown, rejected?: (error: unknown) => unknown) => {
+      then: (fulfilled: (result: { data: unknown; error: { message: string } | null }) => unknown, rejected?: (error: unknown) => unknown) => {
         mock.reads.push(read);
+        // A recorded sale's overhead share is read back at once.
+        if (table === "sales_ledger_trip_overhead_v") return Promise.resolve(mock.saleOverhead).then(fulfilled, rejected);
         return pending.then(fulfilled, rejected);
       },
     };
@@ -80,7 +86,9 @@ const a = card(11), b = card(22);
 function modal(row = a, open = true) { return <CardDetailModal card={row} open={open} onClose={vi.fn()} />; }
 function pending(id: number) { return mock.reads.filter((read) => read.cardId === String(id) && !read.done); }
 async function ready(id: number) {
-  await waitFor(() => expect(pending(id)).toHaveLength(mock.game === "pokemon" ? 9 : 6));
+  // Owned reads per card: the listings, holdings, incoming count, source lots,
+  // purchases, ROI lines and overhead shares, plus the Pokemon-only ones.
+  await waitFor(() => expect(pending(id)).toHaveLength(mock.game === "pokemon" ? 10 : 7));
 }
 async function finish(id: number, locationId = 1, heldQty = id) {
   await act(async () => {
@@ -94,6 +102,13 @@ async function finish(id: number, locationId = 1, heldQty = id) {
       if (read.table === "trip_observations_v") data = [{ sighting_id: id, psa_grade: 0, store_name: `Observed source ${id}`, observed_price: id, currency: "USD", price_usd: id, observed_at: "2026-11-01", trip_name: null }];
       if (read.table === "pokemon_tcgplayer_market") data = { market_usd: 30 };
       if (read.table === "pokemon_tcgplayer_sales_v") data = [{ condition_code: "NM", bucket_date: isoDaysBefore(new Date(), 5), quantity_sold: 1, transaction_count: 1, low_sale_price: id + 0.5, high_sale_price: id + 0.5 }];
+      if (read.table === "inventory_economics_v") {
+        if (mock.economicsFails) {
+          read.resolve({ data: null, error: { message: "canceling statement due to statement timeout" } });
+          continue;
+        }
+        data = [{ lot_line_id: id * 100, trip_overhead_alloc_usd: 3, shipment_overhead_alloc_usd: 1 }];
+      }
       read.resolve({ data, error: null });
     }
   });
@@ -123,6 +138,7 @@ function expectCard(id: number) {
 
 beforeEach(() => {
   mock.game = "pokemon"; mock.ownedVersion = 0; mock.sourceLeg = "import"; mock.reads = [];
+  mock.economicsFails = false; mock.saleOverhead = { data: null, error: null };
   mock.bumpInventory.mockReset();
   mock.rpc.mockReset().mockResolvedValue({ data: null, error: null });
   mock.rates.mockReset().mockResolvedValue(new Map([["USD", 1]]));
@@ -249,7 +265,7 @@ describe("CardDetailModal current load", () => {
 });
 
 
-type SaleResult = { data: { margin_usd: number }[] | null; error: { message: string } | null };
+type SaleResult = { data: { sale_id: number; margin_usd: number }[] | null; error: { message: string } | null };
 function sales() { return mock.rpc.mock.calls.filter(([name]) => name === "record_line_sale"); }
 function holdSale() {
   const write = deferred<SaleResult>();
@@ -257,7 +273,7 @@ function holdSale() {
   return write;
 }
 function saleResult(outcome: "success" | "error"): SaleResult {
-  return outcome === "success" ? { data: [{ margin_usd: 7.89 }], error: null } : { data: null, error: { message: "Sale rejected" } };
+  return outcome === "success" ? { data: [{ sale_id: 501, margin_usd: 7.89 }], error: null } : { data: null, error: { message: "Sale rejected" } };
 }
 async function beginSale(proceeds = "24.75") {
   fireEvent.click(screen.getByRole("button", { name: "inventory.sellLine" }));
@@ -414,5 +430,41 @@ describe("CardDetailModal quick-sale feedback", () => {
     await act(async () => { retry.resolve(saleResult("success")); });
     expect(screen.getByRole("status").textContent).toBe("inventory.sellDone: $7.89");
     expect(mock.bumpInventory).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Invented figures: the source line holds 2 copies with $4 of overhead share
+// ($3 trip, $1 shipment).
+describe("CardDetailModal overhead share", () => {
+  it("shows each source line's share per copy and what the copies carry", async () => {
+    render(modal(a)); await ready(11); await finish(11);
+    expect(screen.getByText(/figures\.overheadShare \$2\.00\/ea/)).toBeTruthy();
+    expect(screen.queryByTitle("figures.overheadShareUnknown")).toBeNull();
+  });
+
+  it("marks the share unknown when its read fails, never as zero", async () => {
+    mock.economicsFails = true;
+    render(modal(a)); await ready(11); await finish(11);
+    expect(screen.getAllByTitle("figures.overheadShareUnknown").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/figures\.overheadShare \$0\.00/)).toBeNull();
+    expect(screen.queryByText("figures.carries")).toBeNull();
+  });
+
+  it("takes the recorded sale's share from the ledger and gives the real profit", async () => {
+    mock.saleOverhead = { data: { overhead_alloc_usd: 1.5 }, error: null };
+    const write = holdSale();
+    render(modal(a)); await ready(11); await finish(11); await beginSale();
+    await act(async () => { write.resolve(saleResult("success")); });
+    // $7.89 after purchase cost less the $1.50 share.
+    expect(screen.getByRole("status").textContent).toBe("inventory.sellDone: $6.39");
+    expect(mock.reads.some((read) => read.table === "sales_ledger_trip_overhead_v")).toBe(true);
+  });
+
+  it("calls it profit after purchase cost when the sale's share cannot be read", async () => {
+    mock.saleOverhead = { data: null, error: { message: "canceling statement due to statement timeout" } };
+    const write = holdSale();
+    render(modal(a)); await ready(11); await finish(11); await beginSale();
+    await act(async () => { write.resolve(saleResult("success")); });
+    expect(screen.getByRole("status").textContent).toBe("inventory.sellDoneBeforeOverhead: $7.89");
   });
 });

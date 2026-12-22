@@ -39,7 +39,9 @@ import { useSaleEditDialogs } from "../SaleEditDialogs";
 import TcgplayerImportDialog, { type TcgImportEntry } from "./TcgplayerImportDialog";
 import BulkSaleDialog from "./BulkSaleDialog";
 import { bulkSaleLabel, type BulkSaleDetails } from "./bulk-sale-model";
-import { fetchAllSaleTripOverhead, shownFigures, sumTravel, travelOf, type ShownFigures } from "../sale-trip-overhead";
+import {
+  fetchAllSaleTripOverhead, figureMark, overheadOf, saleFigures, sumOverhead, type SaleFigures,
+} from "../sale-trip-overhead";
 import { type MatchableHolding } from "./tcgplayer-collection-match";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent } from "@/components/ui/card";
@@ -66,9 +68,10 @@ import {
 // shows them folded into one entry per card (sale-holdings.ts).
 type Holding = HoldingRow;
 
-// Sales-history sort keys. "cost" is the landed cost (COGS plus the travel
-// share) and "margin" the margin after it (sale-trip-overhead.ts).
-type HCol = "name" | "date" | "qty" | "gross" | "cost" | "margin" | "marginPct";
+// Sales-history sort keys. "cost" is the purchase cost, "overhead" the
+// overhead share (trip travel and shipment costs) and "margin" the real profit
+// after both (sale-trip-overhead.ts).
+type HCol = "name" | "date" | "qty" | "gross" | "cost" | "overhead" | "margin" | "marginPct";
 
 interface SaleRow {
   key: string;
@@ -89,12 +92,13 @@ interface SaleRow {
   gross_usd: number;
   cogs_usd: number;
   margin_usd: number;
-  // The sale's share of its trip's travel (backend 000710): 0 when it drew
-  // nothing from a trip's JP lots, null when the read failed.
-  travel_usd: number | null;
-  // What the history shows: landed cost and the margin after it, or the
-  // figures before travel, flagged, when the travel read failed.
-  shown: ShownFigures;
+  // The sale's share of its trip's travel and its shipments' costs (backend
+  // 000710, 000723): 0 when it drew nothing from a trip's JP lots or a
+  // shipment, null when the read failed.
+  overhead_usd: number | null;
+  // What the history shows: purchase cost, overhead share and real profit,
+  // or the profit after purchase cost only, flagged, when the read failed.
+  shown: SaleFigures;
   imageUrl: string | null;
   sale_group: number | null; // shared id for cards sold together as a lot
   reverted: boolean;         // an undo (negative) row already references this sale
@@ -323,7 +327,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
     const live: SaleRow[] = rows
       .filter((r) => !r.is_reverted)
       .map((r) => {
-        const travel = travelOf(overhead, r.game, r.sale_id);
+        const share = overheadOf(overhead, r.game, r.sale_id);
         return {
         key: `${r.game}-${r.sale_id}`, kind: r.kind, game: r.game, sale_id: r.sale_id,
         card_id: r.card_id, product_id: r.product_id, condition_id: r.condition_id, psa_grade: r.psa_grade,
@@ -337,8 +341,8 @@ export default function SalesTab({ tripId }: { tripId: number }) {
         sourceFactLot: r.sale_group != null && sourceFactGroups.has(Number(r.sale_group)),
         lot_status: r.lot_status,
         bulk: r.kind === "bulk" ? bulkDetails.get(r.sale_id) ?? { sale_id: r.sale_id, card_count: null, platform_label: null } : null,
-        travel_usd: travel,
-        shown: shownFigures({ gross: Number(r.gross_usd), cogs: Number(r.cogs_usd), margin: Number(r.margin_usd) }, travel),
+        overhead_usd: share,
+        shown: saleFigures({ gross: Number(r.gross_usd), cogs: Number(r.cogs_usd), margin: Number(r.margin_usd) }, share),
       };
       });
     live.sort((a, b) => (a.sold_at < b.sold_at ? 1 : -1));
@@ -656,14 +660,25 @@ export default function SalesTab({ tripId }: { tripId: number }) {
       </button>
     </TableHead>
   );
-  // Landed cost and the margin after it. A figure the travel read failed for
-  // is the one before travel and carries a "*" and a title saying so.
-  const mark = (f: ShownFigures) => (f.travelKnown ? "" : "*");
-  const costText = (f: ShownFigures, fmt: (n: number) => string = formatUsd) => `${fmt(f.cost)}${mark(f)}`;
-  const marginText = (f: ShownFigures, fmt: (n: number) => string = formatUsd) => `${fmt(f.margin)} · ${f.marginPct}%${mark(f)}`;
-  const costTitle = (f: ShownFigures) => (f.travelKnown ? t("trips.loadedCostHint") : t("trips.saleTravelUnknown"));
-  const marginTitle = (f: ShownFigures) => (f.travelKnown ? t("trips.saleMarginHint") : t("trips.saleTravelUnknown"));
-  const negative = (f: ShownFigures) => (f.margin < 0 ? "text-destructive" : "");
+  // Purchase cost, overhead share and the real profit after both. When the
+  // overhead read failed, the share reads "*" and the profit is the one after
+  // purchase cost only, with a "*" and a title saying so.
+  const mark = figureMark;
+  const costText = (f: SaleFigures, fmt: (n: number) => string = formatUsd) => fmt(f.purchaseCost);
+  const overheadText = (f: SaleFigures, fmt: (n: number) => string = formatUsd) =>
+    (f.overheadShare === null ? "*" : fmt(f.overheadShare));
+  const marginText = (f: SaleFigures, fmt: (n: number) => string = formatUsd) => `${fmt(f.realProfit)} · ${f.realProfitPct}%${mark(f)}`;
+  const costTitle = () => t("figures.purchaseCostHint");
+  const overheadTitle = (f: SaleFigures) => (f.overheadKnown ? t("figures.overheadShareHint") : t("figures.overheadShareUnknown"));
+  const marginTitle = (f: SaleFigures) => (f.overheadKnown ? t("figures.realProfitHint") : t("figures.overheadUnknown"));
+  const negative = (f: SaleFigures) => (f.realProfit < 0 ? "text-destructive" : "");
+  // One labelled line for the cards: each figure names its stage.
+  const figuresLine = (f: SaleFigures, fmt: (n: number) => string = formatUsd) => (
+    <span className="flex flex-wrap gap-x-2 tabular-nums">
+      <span title={costTitle()}>{t("figures.purchaseCost")} {costText(f, fmt)}</span>
+      <span title={overheadTitle(f)}>{t("figures.overheadShare")} {overheadText(f, fmt)}</span>
+    </span>
+  );
   // A bulk row has no card to name; it reads "Bulk · 251 cards · <platform>".
   const namedSales = useMemo(() => sales.map((s) => (s.kind === "bulk"
     ? { ...s, name: bulkSaleLabel(s.bulk ?? undefined, { bulk: t("sales.bulkName"), cards: (n) => t("sales.bulkCards", { n }) }) }
@@ -680,9 +695,10 @@ export default function SalesTab({ tripId }: { tripId: number }) {
       : hSortCol === "date" ? s.sold_at
       : hSortCol === "qty" ? s.quantity
       : hSortCol === "gross" ? Number(s.gross_usd)
-      : hSortCol === "cost" ? s.shown.cost
-      : hSortCol === "margin" ? s.shown.margin
-      : s.shown.marginPct;
+      : hSortCol === "cost" ? s.shown.purchaseCost
+      : hSortCol === "overhead" ? s.shown.overheadShare ?? 0
+      : hSortCol === "margin" ? s.shown.realProfit
+      : s.shown.realProfitPct;
     return [...base].sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * dir; });
   }, [namedSales, hSortCol, hSortAsc, hSearch]);
 
@@ -691,7 +707,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
   type SaleEvent = {
     gid: string; items: SaleRow[]; game: string; sale_group: number | null; sold_at: string;
     qty: number; gross: number;
-    shown: ShownFigures; // before travel, flagged, if any sale's travel is unknown
+    shown: SaleFigures; // before overhead, flagged, if any sale's overhead share is unknown
     reverted: boolean; isLot: boolean; customer_id: number | null;
     sourceFactLot: boolean;
     bulk: boolean; // a revenue-only bulk sale: no edit, no receipts, buyer fixed
@@ -716,7 +732,7 @@ export default function SalesTab({ tripId }: { tripId: number }) {
         gid, items, game: items[0].game, sale_group: items[0].sale_group, sold_at: items[0].sold_at,
         qty: items.reduce((a, i) => a + i.quantity, 0),
         gross,
-        shown: shownFigures({ gross, cogs, margin }, sumTravel(items.map((i) => i.travel_usd))),
+        shown: saleFigures({ gross, cogs, margin }, sumOverhead(items.map((i) => i.overhead_usd))),
         reverted: items.every((i) => i.reverted),
         isLot: items.length > 1,
         customer_id: items[0].customer_id,
@@ -1095,9 +1111,10 @@ export default function SalesTab({ tripId }: { tripId: number }) {
               <option value="name">{t("trips.item")}</option>
               <option value="qty">{t("trips.qty")}</option>
               <option value="gross">{t("trips.saleGross")}</option>
-              <option value="cost">{t("trips.loadedCost")}</option>
-              <option value="margin">{t("trips.saleMargin")}</option>
-              <option value="marginPct">{t("trips.saleMarginPct")}</option>
+              <option value="cost">{t("figures.purchaseCost")}</option>
+              <option value="overhead">{t("figures.overheadShare")}</option>
+              <option value="margin">{t("figures.realProfit")}</option>
+              <option value="marginPct">{t("figures.realProfitPct")}</option>
             </select>
             <Button variant="outline" size="icon" className="size-11 sm:size-8" onClick={() => setHSortAsc((a) => !a)} aria-label={t("trips.sortBy")}>
               {hSortAsc ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
@@ -1129,10 +1146,12 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                     {ev.isLot ? <Badge variant="secondary" className="text-[10px]">{t("trips.lotItems", { n: ev.items.length })}</Badge> : <span className="truncate">{ev.items[0].name}</span>}
                   </div>
                   <div className="text-xs text-muted-foreground">{formatDate(ev.sold_at, language)} · ×{ev.qty}</div>
-                  <div className="mt-1 grid grid-cols-3 gap-1 text-xs tabular-nums">
-                    <span title={t("trips.saleGross")}>{formatUsdWhole(ev.gross)}</span>
-                    <span className="text-muted-foreground" title={costTitle(ev.shown)}>{costText(ev.shown, formatUsdWhole)}</span>
-                    <span className={negative(ev.shown)} title={marginTitle(ev.shown)}>{marginText(ev.shown, formatUsdWhole)}</span>
+                  <div className="mt-1 space-y-0.5 text-xs tabular-nums">
+                    <div className="flex flex-wrap gap-x-2">
+                      <span title={t("trips.saleGross")}>{formatUsdWhole(ev.gross)}</span>
+                      <span className={negative(ev.shown)} title={marginTitle(ev.shown)}>{t("figures.realProfit")} {marginText(ev.shown, formatUsdWhole)}</span>
+                    </div>
+                    <div className="text-muted-foreground">{figuresLine(ev.shown, formatUsdWhole)}</div>
                   </div>
                   <div className="mt-1 flex items-center gap-1">
                     {!ev.reverted && !ev.bulk && (
@@ -1169,13 +1188,16 @@ export default function SalesTab({ tripId }: { tripId: number }) {
               {ev.isLot && (
                 <div className="max-h-28 space-y-0.5 overflow-auto border-t px-2 py-1">
                   {ev.items.map((s) => (
-                    <div key={s.key} className="flex items-center justify-between gap-2 text-[11px]">
-                      <span className="truncate text-muted-foreground">{s.name} ×{s.quantity}</span>
-                      <span className="flex shrink-0 items-center gap-2 tabular-nums">
-                        <span>{formatUsd(s.gross_usd)}</span>
-                        <span className="text-muted-foreground" title={costTitle(s.shown)}>{costText(s.shown)}</span>
-                        <span className={negative(s.shown)} title={marginTitle(s.shown)}>{formatUsd(s.shown.margin)}{mark(s.shown)}</span>
-                      </span>
+                    <div key={s.key} className="space-y-0.5 text-[11px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-muted-foreground">{s.name} ×{s.quantity}</span>
+                        <span className="shrink-0 tabular-nums" title={t("trips.saleGross")}>{formatUsd(s.gross_usd)}</span>
+                      </div>
+                      <div className="flex flex-wrap justify-end gap-x-2 tabular-nums">
+                        <span className="text-muted-foreground" title={costTitle()}>{t("figures.purchaseShort")} {costText(s.shown)}</span>
+                        <span className="text-muted-foreground" title={overheadTitle(s.shown)}>{t("figures.overheadShort")} {overheadText(s.shown)}</span>
+                        <span className={negative(s.shown)} title={marginTitle(s.shown)}>{t("figures.realProfit")} {formatUsd(s.shown.realProfit)}{mark(s.shown)}</span>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1197,13 +1219,11 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                       {ev.isLot ? t("trips.lotItems", { n: ev.items.length }) : ev.items[0].name}
                     </div>
                     <div className="text-xs text-muted-foreground">{formatDate(ev.sold_at, language)} · ×{ev.qty}</div>
-                    <div className="text-xs tabular-nums text-muted-foreground" title={costTitle(ev.shown)}>
-                      {t("trips.loadedCost")} {costText(ev.shown, formatUsdWhole)}
-                    </div>
+                    <div className="text-xs text-muted-foreground">{figuresLine(ev.shown, formatUsdWhole)}</div>
                   </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-3 text-sm">
                     <span className="tabular-nums">{formatUsdWhole(ev.gross)}</span>
-                    <span className={`tabular-nums ${negative(ev.shown)}`} title={marginTitle(ev.shown)}>{marginText(ev.shown, formatUsdWhole)}</span>
+                    <span className={`tabular-nums ${negative(ev.shown)}`} title={marginTitle(ev.shown)}>{t("figures.realProfit")} {marginText(ev.shown, formatUsdWhole)}</span>
                     {ev.reverted ? (
                       <span className="text-xs text-muted-foreground">{t("trips.reverted")}</span>
                     ) : (
@@ -1255,8 +1275,9 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                       <span>{t("trips.item")}</span>
                       <span className="flex shrink-0 items-center gap-3">
                         <span className="w-16 text-right">{t("trips.saleGross")}</span>
-                        <span className="w-20 text-right">{t("trips.loadedCost")}</span>
-                        <span className="w-28 text-right">{t("trips.saleMargin")}</span>
+                        <span className="w-20 text-right">{t("figures.purchaseCost")}</span>
+                        <span className="w-20 text-right">{t("figures.overheadShare")}</span>
+                        <span className="w-28 text-right">{t("figures.realProfit")}</span>
                         {/* The width of a row's two 28px actions and their gap. */}
                         <span className="w-[3.625rem]" />
                       </span>
@@ -1266,8 +1287,13 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                         <span className="truncate text-muted-foreground">{s.name} ×{s.quantity}</span>
                         <span className="flex shrink-0 items-center gap-3 self-end tabular-nums sm:self-auto">
                           <span className="w-16 whitespace-nowrap text-right">{formatUsd(s.gross_usd)}</span>
-                          <span className="hidden w-20 whitespace-nowrap text-right text-muted-foreground sm:inline-block" title={costTitle(s.shown)}>{costText(s.shown)}</span>
-                          <span className={`w-28 whitespace-nowrap text-right ${negative(s.shown)}`} title={marginTitle(s.shown)}>{marginText(s.shown)}</span>
+                          <span className="hidden w-20 whitespace-nowrap text-right text-muted-foreground sm:inline-block" title={costTitle()}>{costText(s.shown)}</span>
+                          <span className="hidden w-20 whitespace-nowrap text-right text-muted-foreground sm:inline-block" title={overheadTitle(s.shown)}>{overheadText(s.shown)}</span>
+                          {/* A phone labels the figure and lets it wrap; from sm up it
+                              keeps the column's fixed width under its header. */}
+                          <span className={`text-right sm:w-28 sm:whitespace-nowrap ${negative(s.shown)}`} title={marginTitle(s.shown)}>
+                            <span className="sm:hidden">{t("figures.realProfit")} </span>{marginText(s.shown)}
+                          </span>
                           {voidButton(s)}
                         </span>
                       </div>
@@ -1295,11 +1321,19 @@ export default function SalesTab({ tripId }: { tripId: number }) {
                 <div className="truncate text-xs font-medium">{s.name}</div>
                 <div className="text-xs text-muted-foreground">{formatDate(s.sold_at, language)} · ×{s.quantity}</div>
                 <div className="flex justify-between text-[11px] tabular-nums text-muted-foreground">
-                  <span title={t("trips.saleGross")}>{formatUsd(s.gross_usd)}</span>
-                  <span title={costTitle(s.shown)}>−{costText(s.shown)}</span>
+                  <span>{t("trips.saleGross")}</span>
+                  <span>{formatUsd(s.gross_usd)}</span>
                 </div>
-                <div className="flex items-center justify-between text-xs">
-                  <span className={negative(s.shown)} title={marginTitle(s.shown)}>{marginText(s.shown)}</span>
+                <div className="flex justify-between text-[11px] tabular-nums text-muted-foreground" title={costTitle()}>
+                  <span>{t("figures.purchaseShort")}</span>
+                  <span>−{costText(s.shown)}</span>
+                </div>
+                <div className="flex justify-between text-[11px] tabular-nums text-muted-foreground" title={overheadTitle(s.shown)}>
+                  <span>{t("figures.overheadShort")}</span>
+                  <span>−{overheadText(s.shown)}</span>
+                </div>
+                <div className="flex items-center justify-between gap-1 text-xs">
+                  <span className={negative(s.shown)} title={marginTitle(s.shown)}>{t("figures.realProfit")} {marginText(s.shown)}</span>
                   {voidButton(s)}
                 </div>
               </CardContent>
@@ -1315,9 +1349,10 @@ export default function SalesTab({ tripId }: { tripId: number }) {
             {hHead("date", t("trips.date"), "w-24")}
             {hHead("qty", t("trips.qty"), "w-12")}
             {hHead("gross", t("trips.saleGross"), "w-20")}
-            {hHead("cost", t("trips.loadedCost"), "w-24", t("trips.loadedCostHint"))}
-            {hHead("margin", t("trips.saleMargin"), "w-20", t("trips.saleMarginHint"))}
-            {hHead("marginPct", t("trips.saleMarginPct"), "w-20")}
+            {hHead("cost", t("figures.purchaseCost"), "w-24", t("figures.purchaseCostHint"))}
+            {hHead("overhead", t("figures.overheadShare"), "w-24", t("figures.overheadShareHint"))}
+            {hHead("margin", t("figures.realProfit"), "w-20", t("figures.realProfitHint"))}
+            {hHead("marginPct", t("figures.realProfitPct"), "w-20")}
             <TableHead className="w-12" />
           </TableRow>
         </TableHeader>
@@ -1328,14 +1363,15 @@ export default function SalesTab({ tripId }: { tripId: number }) {
               <TableCell className="whitespace-nowrap">{formatDate(s.sold_at, language)}</TableCell>
               <TableCell>{s.quantity}</TableCell>
               <TableCell>{formatUsd(s.gross_usd)}</TableCell>
-              <TableCell title={costTitle(s.shown)}>{costText(s.shown)}</TableCell>
-              <TableCell className={negative(s.shown)} title={marginTitle(s.shown)}>{formatUsd(s.shown.margin)}{mark(s.shown)}</TableCell>
-              <TableCell className={negative(s.shown)}>{s.shown.marginPct}%{mark(s.shown)}</TableCell>
+              <TableCell title={costTitle()}>{costText(s.shown)}</TableCell>
+              <TableCell title={overheadTitle(s.shown)}>{overheadText(s.shown)}</TableCell>
+              <TableCell className={negative(s.shown)} title={marginTitle(s.shown)}>{formatUsd(s.shown.realProfit)}{mark(s.shown)}</TableCell>
+              <TableCell className={negative(s.shown)}>{s.shown.realProfitPct}%{mark(s.shown)}</TableCell>
               <TableCell>{voidButton(s)}</TableCell>
             </TableRow>
           ))}
           {sortedSales.length === 0 && (
-            <TableRow><TableCell colSpan={8} className="text-muted-foreground">{t("trips.empty")}</TableCell></TableRow>
+            <TableRow><TableCell colSpan={9} className="text-muted-foreground">{t("trips.empty")}</TableCell></TableRow>
           )}
         </TableBody>
       </Table>

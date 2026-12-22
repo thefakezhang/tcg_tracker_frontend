@@ -177,6 +177,20 @@ export default function InventoryView() {
     (h: Holding): RoiSummary | null => roiByHolding.get(roiHoldingKey(h)) ?? null,
     [roiByHolding],
   );
+  // The copies on hand, in three figures. inventory_holdings_v's total cost is
+  // what they carry: purchase cost plus their share of trip travel and
+  // shipment costs. The ROI lines cost the same copies at purchase cost alone
+  // (inventory_theoretical_roi_v), so the overhead share is the difference.
+  // Without ROI lines for a holding the split is unknown and only what it
+  // carries is shown.
+  const holdingFigures = useCallback((h: Holding) => {
+    const carries = Number(h.total_cost_usd);
+    const roi = holdingRoi(h);
+    if (!roi) return { purchase: null, overhead: null, carries };
+    const purchase = Math.round(roi.costUsd * 100) / 100;
+    return { purchase, overhead: Math.round((carries - purchase) * 100) / 100, carries };
+  }, [holdingRoi]);
+  const money = (n: number | null) => (n == null ? "-" : formatUsd(n));
 
   const label = useCallback(
     (h: Holding) => getCardDisplayName({ regional_name: h.name, english_name: h.englishName }, language),
@@ -207,12 +221,20 @@ export default function InventoryView() {
     [roiLines, leg],
   );
 
-  const totals = useMemo(() => ({
-    qty: rows.reduce((a, h) => a + h.qty_on_hand, 0),
-    consigned: rows.reduce((a, h) => a + h.qty_consigned, 0),
-    available: rows.reduce((a, h) => a + h.qty_available, 0),
-    cost: rows.reduce((a, h) => a + Number(h.total_cost_usd), 0),
-  }), [rows]);
+  const totals = useMemo(() => {
+    const figures = rows.map(holdingFigures);
+    const known = figures.every((f) => f.purchase != null);
+    const carries = figures.reduce((a, f) => a + f.carries, 0);
+    const purchase = figures.reduce((a, f) => a + (f.purchase ?? 0), 0);
+    return {
+      qty: rows.reduce((a, h) => a + h.qty_on_hand, 0),
+      consigned: rows.reduce((a, h) => a + h.qty_consigned, 0),
+      available: rows.reduce((a, h) => a + h.qty_available, 0),
+      carries,
+      purchase: known ? purchase : null,
+      overhead: known ? carries - purchase : null,
+    };
+  }, [rows, holdingFigures]);
 
   const selected = useMemo(
     () => holdings.find((holding) => roiHoldingKey(holding) === selectedKey) ?? null,
@@ -332,7 +354,9 @@ export default function InventoryView() {
         <span>{t("inventory.totalQty", { n: totals.qty })}</span>
         <span>{t("inventory.totalConsigned", { n: totals.consigned })}</span>
         <span>{t("inventory.totalAvailable", { n: totals.available })}</span>
-        <span>{t("inventory.totalCost", { usd: formatUsd(totals.cost) })}</span>
+        <span title={t("figures.purchaseCostHint")}>{t("figures.purchaseCost")} {money(totals.purchase)}</span>
+        <span title={t("figures.overheadShareHint")}>{t("figures.overheadShare")} {money(totals.overhead)}</span>
+        <span title={t("figures.carriesHint")}>{t("figures.carries")} {formatUsd(totals.carries)}</span>
       </div>
 
       <TheoreticalRoiSummary
@@ -371,9 +395,19 @@ export default function InventoryView() {
                   <span><span className="block font-semibold tabular-nums text-violet-500">{h.qty_consigned}</span><span className="text-muted-foreground">{t("inventory.consigned")}</span></span>
                   <span><span className="block font-semibold tabular-nums">{h.qty_available}</span><span className="text-muted-foreground">{t("inventory.available")}</span></span>
                 </div>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-muted-foreground">{t("inventory.totalCostCol")}</span>
-                  <span>{formatUsd(Number(h.total_cost_usd))}</span>
+                <div className="space-y-0.5 text-xs">
+                  <div className="flex items-center justify-between" title={t("figures.purchaseCostHint")}>
+                    <span className="text-muted-foreground">{t("figures.purchaseCost")}</span>
+                    <span className="tabular-nums">{money(holdingFigures(h).purchase)}</span>
+                  </div>
+                  <div className="flex items-center justify-between" title={t("figures.overheadShareHint")}>
+                    <span className="text-muted-foreground">{t("figures.overheadShare")}</span>
+                    <span className="tabular-nums">{money(holdingFigures(h).overhead)}</span>
+                  </div>
+                  <div className="flex items-center justify-between" title={t("figures.carriesHint")}>
+                    <span className="text-muted-foreground">{t("figures.carries")}</span>
+                    <span className="tabular-nums">{formatUsd(holdingFigures(h).carries)}</span>
+                  </div>
                 </div>
                 {holdingRoi(h)?.priced ? (
                   <div className="flex items-center justify-between text-[11px]">
@@ -404,8 +438,9 @@ export default function InventoryView() {
               <TableHead className="w-16">{t("inventory.ownedQty")}</TableHead>
               <TableHead className="w-20">{t("inventory.consigned")}</TableHead>
               <TableHead className="w-20">{t("inventory.available")}</TableHead>
-              <TableHead className="w-24">{t("trips.avgCost")}</TableHead>
-              <TableHead className="w-28">{t("inventory.totalCostCol")}</TableHead>
+              <TableHead className="w-20 whitespace-normal" title={t("figures.purchaseCostHint")}>{t("figures.purchaseCost")}</TableHead>
+              <TableHead className="w-20 whitespace-normal" title={t("figures.overheadShareHint")}>{t("figures.overheadShare")}</TableHead>
+              <TableHead className="w-24" title={t("figures.carriesHint")}>{t("figures.carries")}</TableHead>
               <TableHead className="w-32">{t("roi.col")}</TableHead>
               <TableHead className="w-28"><span className="sr-only">{t("inventory.manageInventory")}</span></TableHead>
             </TableRow>
@@ -420,8 +455,14 @@ export default function InventoryView() {
                 <TableCell>{h.qty_on_hand}</TableCell>
                 <TableCell className="text-violet-500">{h.qty_consigned}</TableCell>
                 <TableCell>{h.qty_available}</TableCell>
-                <TableCell>{formatUsd(Number(h.avg_cost_usd))}</TableCell>
-                <TableCell>{formatUsd(Number(h.total_cost_usd))}</TableCell>
+                <TableCell className="tabular-nums">{money(holdingFigures(h).purchase)}</TableCell>
+                <TableCell className="tabular-nums">{money(holdingFigures(h).overhead)}</TableCell>
+                <TableCell className="tabular-nums">
+                  {formatUsd(holdingFigures(h).carries)}
+                  {h.qty_on_hand > 1 && (
+                    <div className="text-xs text-muted-foreground">{t("figures.perUnit", { amount: formatUsd(Number(h.avg_cost_usd)) })}</div>
+                  )}
+                </TableCell>
                 <TableCell>{renderRoiCell(holdingRoi(h))}</TableCell>
                 <TableCell>
                   <Button variant="outline" size="sm" className="min-h-11 sm:min-h-7" onClick={() => setSelectedKey(keyOf(h))}>
@@ -431,7 +472,7 @@ export default function InventoryView() {
               </TableRow>
             ))}
             {!isLoading && rows.length === 0 && (
-              <TableRow><TableCell colSpan={11} className="text-muted-foreground">{t("inventory.empty")}</TableCell></TableRow>
+              <TableRow><TableCell colSpan={12} className="text-muted-foreground">{t("inventory.empty")}</TableCell></TableRow>
             )}
           </TableBody>
         </Table>

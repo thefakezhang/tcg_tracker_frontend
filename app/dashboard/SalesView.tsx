@@ -10,7 +10,9 @@ import { useSupabaseQuery, QueryError } from "./use-query";
 import ReceiptsDialog from "./Receipts";
 import { useSaleEditDialogs, type EditableSale } from "./SaleEditDialogs";
 import { bulkSaleLabel, type BulkSaleDetails } from "./trip/bulk-sale-model";
-import { fetchSaleTripOverhead, shownFigures, sumTravel, travelOf, type ShownFigures } from "./sale-trip-overhead";
+import {
+  fetchSaleTripOverhead, figureMark, overheadOf, saleFigures, sumOverhead, type SaleFigures,
+} from "./sale-trip-overhead";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,9 +31,9 @@ import {
 // shared SaleEditDialogs (edit_sale / edit_sealed_sale), single or whole lot.
 // A revenue-only bulk sale (kind "bulk", backend 000708) has no card and no
 // pencil: it is reversed from the trip Sales tab, never edited.
-// Its cost is the landed cost, COGS plus the sale's share of its trip's
-// travel, and its margin the margin after it (sale-trip-overhead.ts, backend
-// 000710).
+// Each sale shows its purchase cost (the sale row's COGS), its overhead share
+// (trip travel and shipment costs) and the real profit after both
+// (sale-trip-overhead.ts, docs/real_profit.md).
 const PAGE = 300; // sales per fetch; "Load more" raises it
 
 interface Sale extends EditableSale {
@@ -40,7 +42,7 @@ interface Sale extends EditableSale {
   margin_usd: number;
   sale_group: number | null;
   bulk: BulkSaleDetails | null; // count and platform of a bulk row
-  travel_usd: number | null; // trip travel share; null when it could not be read
+  overhead_usd: number | null; // trip travel and shipment share; null when it could not be read
 }
 
 type LedgerRow = {
@@ -83,7 +85,7 @@ async function fetchGlobalSales(limit: number): Promise<{ sales: Sale[]; truncat
       orig_currency: r.orig_currency, proceeds_orig: r.proceeds_orig, fx_rate_used: r.fx_rate_used,
       sale_group: r.sale_group, lot_status: r.lot_status,
       bulk: r.kind === "bulk" ? bulkDetails.get(r.sale_id) ?? { sale_id: r.sale_id, card_count: null, platform_label: null } : null,
-      travel_usd: travelOf(overhead, r.game, r.sale_id),
+      overhead_usd: overheadOf(overhead, r.game, r.sale_id),
     } satisfies Sale));
   return { sales, truncated: rows.length >= limit };
 }
@@ -111,7 +113,7 @@ export default function SalesView() {
   // Collapse lot sales (shared sale_group) into one event row.
   type Event = {
     gid: string; items: Sale[]; game: string; sale_group: number | null; leg: "import" | "export"; sold_at: string;
-    qty: number; gross: number; cogs: number; margin: number; travel: number | null;
+    qty: number; gross: number; cogs: number; margin: number; overhead: number | null;
   };
   const events = useMemo<Event[]>(() => {
     const q = search.trim().toLowerCase();
@@ -129,7 +131,7 @@ export default function SalesView() {
       gross: items.reduce((a, i) => a + Number(i.gross_usd), 0),
       cogs: items.reduce((a, i) => a + Number(i.cogs_usd), 0),
       margin: items.reduce((a, i) => a + Number(i.margin_usd), 0),
-      travel: sumTravel(items.map((i) => i.travel_usd)),
+      overhead: sumOverhead(items.map((i) => i.overhead_usd)),
     }));
   }, [sales, leg, search]);
 
@@ -137,25 +139,29 @@ export default function SalesView() {
     const gross = events.reduce((a, e) => a + e.gross, 0);
     const margin = events.reduce((a, e) => a + e.margin, 0);
     const cogs = events.reduce((a, e) => a + e.cogs, 0);
-    return { gross, shown: shownFigures({ gross, cogs, margin }, sumTravel(events.map((e) => e.travel))) };
+    return { gross, figures: saleFigures({ gross, cogs, margin }, sumOverhead(events.map((e) => e.overhead))) };
   }, [events]);
 
-  // Landed cost (COGS plus the travel share) and the margin after it. A
-  // figure the travel read failed for is the one before travel, with a "*"
-  // and a title saying so, never a blank and never passed off as landed.
-  const mark = (f: ShownFigures) => (f.travelKnown ? "" : "*");
-  const costCell = (f: ShownFigures) => (
-    <TableCell title={f.travelKnown ? t("trips.loadedCostHint") : t("trips.saleTravelUnknown")}>{formatUsdWhole(f.cost)}{mark(f)}</TableCell>
+  // The three figures, side by side: purchase cost, overhead share (trip
+  // travel and shipment costs) and the real profit after both. When the
+  // overhead read failed the share shows "*" and the profit is the one after
+  // purchase cost only, flagged, never passed off as the real profit.
+  const mark = figureMark;
+  const figureCells = (f: SaleFigures) => (
+    <>
+      <TableCell className="whitespace-nowrap" title={t("figures.purchaseCostHint")}>{formatUsdWhole(f.purchaseCost)}</TableCell>
+      <TableCell className="whitespace-nowrap" title={f.overheadKnown ? t("figures.overheadShareHint") : t("figures.overheadShareUnknown")}>
+        {f.overheadShare === null ? "*" : formatUsdWhole(f.overheadShare)}
+      </TableCell>
+      <TableCell className={`whitespace-nowrap ${f.realProfit < 0 ? "text-destructive" : ""}`}
+        title={f.overheadKnown ? t("figures.realProfitHint") : t("figures.overheadUnknown")}>
+        {formatUsdWhole(f.realProfit)} · {f.realProfitPct}%{mark(f)}
+      </TableCell>
+    </>
   );
-  const marginCell = (f: ShownFigures) => (
-    <TableCell className={`whitespace-nowrap ${f.margin < 0 ? "text-destructive" : ""}`}
-      title={f.travelKnown ? t("trips.saleMarginHint") : t("trips.saleTravelUnknown")}>
-      {formatUsdWhole(f.margin)} · {f.marginPct}%{mark(f)}
-    </TableCell>
-  );
-  const eventShown = (e: Event) => shownFigures({ gross: e.gross, cogs: e.cogs, margin: e.margin }, e.travel);
-  const saleShown = (s: Sale) => shownFigures(
-    { gross: Number(s.gross_usd), cogs: Number(s.cogs_usd), margin: Number(s.margin_usd) }, s.travel_usd);
+  const eventFigures = (e: Event) => saleFigures({ gross: e.gross, cogs: e.cogs, margin: e.margin }, e.overhead);
+  const saleRowFigures = (s: Sale) => saleFigures(
+    { gross: Number(s.gross_usd), cogs: Number(s.cogs_usd), margin: Number(s.margin_usd) }, s.overhead_usd);
 
   return (
     <div className="space-y-4 p-4">
@@ -184,8 +190,9 @@ export default function SalesView() {
             <TableHead className="w-20">{t("trips.leg")}</TableHead>
             <TableHead className="w-12">{t("trips.qty")}</TableHead>
             <TableHead className="w-24">{t("trips.saleGross")}</TableHead>
-            <TableHead className="w-24" title={t("trips.loadedCostHint")}>{t("trips.loadedCost")}</TableHead>
-            <TableHead className="w-32" title={t("trips.saleMarginHint")}>{t("trips.saleMargin")}</TableHead>
+            <TableHead className="w-24" title={t("figures.purchaseCostHint")}>{t("figures.purchaseCost")}</TableHead>
+            <TableHead className="w-24" title={t("figures.overheadShareHint")}>{t("figures.overheadShare")}</TableHead>
+            <TableHead className="w-32" title={t("figures.realProfitHint")}>{t("figures.realProfit")}</TableHead>
             <TableHead className="w-10" />
           </TableRow>
         </TableHeader>
@@ -210,8 +217,7 @@ export default function SalesView() {
               </TableCell>
               <TableCell>{e.qty}</TableCell>
               <TableCell>{formatUsdWhole(e.gross)}</TableCell>
-              {costCell(eventShown(e))}
-              {marginCell(eventShown(e))}
+              {figureCells(eventFigures(e))}
               <TableCell className="text-right">
                 <span className="inline-flex items-center gap-0.5">
                   {e.items[0].kind !== "bulk" && (
@@ -234,8 +240,7 @@ export default function SalesView() {
                 <TableCell />
                 <TableCell>{s.quantity}</TableCell>
                 <TableCell>{formatUsdWhole(Number(s.gross_usd))}</TableCell>
-                {costCell(saleShown(s))}
-                {marginCell(saleShown(s))}
+                {figureCells(saleRowFigures(s))}
                 <TableCell />
               </TableRow>
             ))}
@@ -243,7 +248,7 @@ export default function SalesView() {
             );
           })}
           {events.length === 0 && !error && (
-            <TableRow><TableCell colSpan={8} className="text-muted-foreground">{isLoading ? t("common.loading") : t("trips.empty")}</TableCell></TableRow>
+            <TableRow><TableCell colSpan={9} className="text-muted-foreground">{isLoading ? t("common.loading") : t("trips.empty")}</TableCell></TableRow>
           )}
         </TableBody>
       </Table>
@@ -251,8 +256,11 @@ export default function SalesView() {
       <div className="flex items-center justify-between gap-2">
         {events.length > 0 && (
           <p className="text-sm font-medium">
-            {t(total.shown.travelKnown ? "sales.totalSummary" : "sales.totalSummaryBeforeTravel", {
-              gross: formatUsdWhole(total.gross), cost: formatUsdWhole(total.shown.cost), margin: formatUsdWhole(total.shown.margin),
+            {t(total.figures.overheadKnown ? "sales.totalSummary" : "sales.totalSummaryBeforeTravel", {
+              gross: formatUsdWhole(total.gross),
+              cost: formatUsdWhole(total.figures.purchaseCost),
+              overhead: formatUsdWhole(total.figures.overheadShare ?? 0),
+              profit: formatUsdWhole(total.figures.realProfit),
             })}
           </p>
         )}

@@ -47,7 +47,7 @@ vi.mock("@/lib/supabase/client", () => ({
 
 beforeEach(() => {
   localStorage.clear();
-  transport.overhead = [{ game: "pokemon", sale_id: 11, trip_overhead_alloc_usd: "15.00" }];
+  transport.overhead = [{ game: "pokemon", sale_id: 11, overhead_alloc_usd: "15.00" }];
   transport.overheadFails = false;
 });
 
@@ -67,24 +67,26 @@ async function renderView() {
   });
 }
 
-describe("All sales shows the fully loaded cost", () => {
-  it("has one cost column, COGS plus travel, and the margin after it", async () => {
+describe("All sales shows purchase cost, overhead share and real profit", () => {
+  it("has the three figures side by side", async () => {
     await renderView();
-    // $30 COGS + $15 travel = $45; $20 margin - $15 = $5, 8.3% of $60.
-    expect(await screen.findByText("$45")).toBeTruthy();
-    expect(screen.getByText("$5 · 8.3%")).toBeTruthy();
-    expect(screen.getByRole("columnheader", { name: "Fully loaded cost" })).toBeTruthy();
-    expect(screen.queryByRole("columnheader", { name: "COGS" })).toBeNull();
-    expect(screen.queryByText("$30")).toBeNull();
-    expect(screen.getByText("Total: $60 gross · $45 fully loaded cost · $5 margin")).toBeTruthy();
+    // $30 purchase cost, $15 overhead share; $20 after purchase cost less $15
+    // is $5 of real profit, 8.3% of $60.
+    expect(await screen.findByText("$5 · 8.3%")).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Purchase cost" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Overhead share" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "Real profit" })).toBeTruthy();
+    expect(screen.queryByRole("columnheader", { name: "Fully loaded cost" })).toBeNull();
+    expect(screen.getByText("$30")).toBeTruthy();
+    expect(screen.getByText("$15")).toBeTruthy();
+    expect(screen.getByText("Total: $60 gross · $30 purchase cost · $15 overhead share · $5 real profit")).toBeTruthy();
   });
 
-  it("falls back to the figures before travel, marked, when the travel share cannot be read", async () => {
+  it("shows the profit after purchase cost, marked, when the overhead share cannot be read", async () => {
     transport.overheadFails = true;
     await renderView();
-    const cost = await screen.findByText("$30*");
-    expect(cost.getAttribute("title")).toBe("* The trip travel share could not be loaded, so this figure is before travel. Reload to try again.");
-    expect(screen.getByText("$20 · 33.3%*")).toBeTruthy();
-    expect(screen.getByText("Total: $60 gross · $30 cost · $20 margin, before travel (* the travel share could not be loaded)")).toBeTruthy();
+    const profit = await screen.findByText("$20 · 33.3%*");
+    expect(profit.getAttribute("title")).toBe("* The overhead share could not be loaded, so this is the profit after purchase cost only, before overhead. Reload to try again.");
+    expect(screen.getByText("Total: $60 gross · $30 purchase cost · $20 profit after purchase cost, before overhead (* the overhead share could not be loaded)")).toBeTruthy();
   });
 });

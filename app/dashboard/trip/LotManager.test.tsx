@@ -553,22 +553,24 @@ describe("The Lots page's single lot", () => {
   });
 });
 
-// Since backend 000723 trip_overhead_alloc_v has a row per line and trip: a
-// line bought on one trip and hand-carried home on another's shipment is in
-// both pools. Its share is their sum, on top of its landed cost once.
-describe("A line in two trips' overhead pools", () => {
-  it("adds both shares to its landed cost", async () => {
-    route((url) => (url.pathname.endsWith("/trip_overhead_alloc_v")
+// landed_overhead_alloc_v (backend 000723) has one row per line, its share of
+// the trip's travel and of its shipments' costs already summed over pools. The
+// line shows its purchase cost and that share side by side, never added into
+// one figure.
+describe("A line's overhead share", () => {
+  it("shows the purchase cost and the overhead share apart", async () => {
+    route((url) => (url.pathname.endsWith("/landed_overhead_alloc_v")
       ? Promise.resolve(response(Number(url.searchParams.get("offset") ?? 0) > 0 ? [] : [
-        { game: "pokemon", line_id: 100, trip_id: 7, overhead_alloc_usd: 1.25 },
-        { game: "pokemon", line_id: 100, trip_id: 8, overhead_alloc_usd: 2.5 },
+        { game: "pokemon", line_id: 100, overhead_alloc_usd: 3.75 },
       ]))
       : undefined));
     mount();
     const row = (await screen.findByText(/Card A/)).closest("tr")!;
-    // $20.00 landed + $1.25 + $2.50.
-    await waitFor(() => expect(row.textContent).toContain("$23.75"));
-    const read = new URL(call("/trip_overhead_alloc_v", "GET")![0]);
-    expect(read.searchParams.get("order")).toBe("game.asc,line_id.asc,trip_id.asc");
+    await waitFor(() => expect(row.textContent).toContain("Overhead share $3.75"));
+    // $20.00 purchase cost, and never a $23.75 sum of the two.
+    expect(row.textContent).toContain("$20.00");
+    expect(row.textContent).not.toContain("$23.75");
+    const read = new URL(call("/landed_overhead_alloc_v", "GET")![0]);
+    expect(read.searchParams.get("order")).toBe("game.asc,line_id.asc");
   });
 });
