@@ -165,6 +165,7 @@ app/
     BalanceSheetCard.tsx  # Business-wide balance sheet card (get_balance_sheet RPC)
     BusinessHealthSection.tsx # Finances -> Business Health: the business_*_v views (backend 000352, 000729), owner capital from get_trial_balance (docs/business_health.md)
     BuyerOrderView.tsx    # Buyer result-entry grid, save states, paste, and plan-switch fencing
+    BuyerSourceReceipts.tsx # Plan/source receipt upload and same-object registration retry
     BuyerShell.tsx        # Minimal translated buyer shell and administrator preview wrapper
     BuyListContext.tsx    # Buy list state + CRUD operations (fetch, create, delete, add/remove entries)
     BuyListView.tsx       # Buy list card view (merges pokemon + mtg + sealed entries, list/grid with compact toggle)
