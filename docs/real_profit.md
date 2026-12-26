@@ -24,7 +24,7 @@ Every figure here was already in the backend views (migrations 000710 and 000723
 | screen | purchase cost | overhead share | real profit or carries |
 |---|---|---|---|
 | trip Sales tab | per sale and per lot sale, in every layout; sortable | the same | per sale, with its share of gross; sortable |
-| All sales | per sale, per lot sale and in the total line | the same | the same, and in the total line |
+| All sales | per sale, per lot sale and in the table total, beside the sale's fees and postage | the same | the same, coloured by whether it covers the period's running costs; the period summary above the table walks the period's sales down to the books' profit ([sales_period_profit.md](sales_period_profit.md)) |
 | lot lines (`LotManager`) | the line, per unit, and the lot total, in the table and on the phone cards | the same | sold copies: real profit; unsold copies: what they carry |
 | Inventory | each holding's copies on hand, and the total | the same | what the copies carry, and per copy |
 | Inventory economics | per line and in the summary; the cost bridge | per line and in the summary | per line, and in the realized bridge as net proceeds less the sold copies' purchase cost and overhead share |
@@ -45,7 +45,7 @@ In Inventory economics a line with nothing sold and nothing on hand (written off
 
 ## Verification
 
-- `sale-trip-overhead.test.ts`, `inventory-economics.test.ts`, `SalesView-real-profit.test.tsx`, `SalesTab-real-profit.test.tsx`, the lot line overhead test in `LotManager.test.tsx` and the card detail sale feedback in `CardDetailModal-loading.test.tsx`.
+- `sale-trip-overhead.test.ts`, `inventory-economics.test.ts`, `sales-period.test.ts`, `SalesView-real-profit.test.tsx`, `SalesTab-real-profit.test.tsx`, the lot line overhead test in `LotManager.test.tsx` and the card detail sale feedback in `CardDetailModal-loading.test.tsx`.
 - `trip-travel.test.ts` books a hand-carried line's travel to the carrying trip, and a partner lot with no trip to the trip that carried it.
 - `npm run test:e2e:real-profit` renders the trips overview, All sales, Inventory economics, Inventory, the trip Sales tab, the lot lines and the card detail on `/e2e/real-profit` from invented fixture data and checks the three figures at phone and desktop width, in English and Japanese, with no page or console errors, no unserved reads, no horizontal page overflow and full-page screenshots. It also opens the trip Sales tab's List view and the card detail dialog, and fails if any section's content, the dialog's content or its stock rows run wider than their box.
 

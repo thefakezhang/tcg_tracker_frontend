@@ -1,5 +1,6 @@
 // Browser evidence for purchase cost, overhead share and real profit (backend
-// #3464, docs/real_profit.md) on the trips overview, All sales, Inventory
+// #3464, docs/real_profit.md) and the All sales period summary
+// (docs/sales_period_profit.md) on the trips overview, All sales, Inventory
 // economics, Inventory, the trip Sales tab, the lot lines and the card detail.
 // Serves their PostgREST reads from
 // app/e2e/real-profit/fixture-data.json, whose trips, cards and amounts are all
@@ -33,6 +34,9 @@ const TEXT = {
     carries: "Carries",
     profitOrCarries: "Real profit / carries",
     writtenOff: "Written off",
+    fees: "Fees and postage",
+    tripCosts: "Trip and shipment costs paid in this period",
+    runningCosts: "Running costs paid in this period",
   },
   ja: {
     openCard: "Open Fixture Card One",
@@ -45,6 +49,9 @@ const TEXT = {
     carries: "保有原価",
     profitOrCarries: "実質利益 / 保有原価",
     writtenOff: "除却済み",
+    fees: "手数料・送料",
+    tripCosts: "この期間に支払った旅費・発送費用",
+    runningCosts: "この期間に支払った運営費",
   },
 };
 
@@ -130,15 +137,27 @@ try {
       await overview.getByText(text.travelUnsold, { exact: true }).waitFor();
       assert((await overview.innerText()).includes("$11.00"), `${stage}: travel on unsold cards is not $11.00`);
 
-      // All sales: the three figures for the single sale, and the total.
+      // All sales: the period summary walks $120 of sales down to the books'
+      // profit: less $47 purchase cost, $19 fees and postage, $30 of trip
+      // costs paid and $6 of running costs is $18, 15% of sales.
       const sales = page.getByTestId("fixture-sales");
+      const periodProfit = sales.getByTestId("period-profit");
+      await periodProfit.waitFor();
+      assert((await periodProfit.innerText()).trim() === "$18 · 15%", `${stage}: period profit is ${await periodProfit.innerText()}`);
+      const salesSummaryText = await sales.locator("section").first().innerText();
+      for (const label of [text.tripCosts, text.runningCosts]) {
+        assert(salesSummaryText.includes(label), `${stage}: the period summary lacks "${label}"`);
+      }
+      // The sales' own figures: fees and postage, purchase cost, overhead share
+      // and real profit, for the single sale, and the table total.
+      await sales.getByRole("columnheader", { name: text.fees, exact: true }).waitFor();
       await sales.getByRole("columnheader", { name: text.purchase, exact: true }).waitFor();
       await sales.getByRole("columnheader", { name: text.overhead, exact: true }).waitFor();
       await sales.getByRole("columnheader", { name: text.profit, exact: true }).waitFor();
       const firstSale = sales.locator("tr", { hasText: "Fixture Card One" }).first();
       await firstSale.waitFor();
       const saleText = await firstSale.innerText();
-      for (const figure of ["$30", "$15", "$5 · 8.3%"]) assert(saleText.includes(figure), `${stage}: sale row lacks ${figure}: ${saleText}`);
+      for (const figure of ["$10", "$30", "$15", "$5 · 8.3%"]) assert(saleText.includes(figure), `${stage}: sale row lacks ${figure}: ${saleText}`);
 
       // Inventory economics: purchase cost, overhead share, real profit and
       // what the unsold copies carry, never one folded figure.

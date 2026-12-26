@@ -244,7 +244,8 @@ app/
     ReachOutView.tsx      # Customers who want cards currently in stock (customer_reachout_v)
     Receipts.tsx          # Generic receipt-photo gallery for any owning entity (polymorphic receipts table)
     ReviewQueueNavigationContext.tsx # One-shot {game, source} navigation target for the match review queue
-    SalesView.tsx         # All-sales history over sales_ledger_v with expandable groups and receipts; each sale shows purchase cost, overhead share and real profit (docs/real_profit.md)
+    SalesView.tsx         # All-sales history for a chosen period over sales_ledger_v with expandable groups and receipts; a period summary down to the books' profit (docs/sales_period_profit.md); each sale shows fees and postage, purchase cost, overhead share and real profit, coloured by whether it covers the running costs (docs/real_profit.md)
+    sales-period.ts       # All sales period presets, the non-sale ledger costs split into trip/shipment and running costs (gl_all_lines_v + trip_expenses), the summary chain and each sale's standing
     sale-trip-overhead.ts # Each sale's overhead share, trip travel plus shipment costs (sales_ledger_trip_overhead_v, backend 000710, 000723), and the three figures built from it
     SealedBrowser.tsx     # Sealed tab browser (condition/edition/region dropdowns; no PSA/tier)
     SealedCurationView.tsx # Sealed adapter entry point for the shared image-curation workspace
@@ -733,6 +734,7 @@ The mutation sends both the displayed ledger balance and observed count so the b
 - Every card and sale view shows three figures side by side: the **purchase cost** (purchase plus the lot's shipping, tax and fees), the **overhead share** (trip travel plus the partner shipment share) and the **real profit** after both; a card not yet sold shows the cost it **carries** instead. Labels always name the stage, never a bare "profit".
 - The figures come from views that already exist (`sales_ledger_trip_overhead_v`, `inventory_economics_v`, `landed_overhead_alloc_v`, `inventory_theoretical_roi_v`); the books still expense travel and shipment costs when paid, so COGS and the GL leave the share out. `inventory_economics_v.landed_cost_usd` includes the share, so its purchase cost is landed cost less the share (`purchaseCostOf`).
 - See `docs/real_profit.md`.
+- All sales adds a period summary that walks the period's sales down to the profit the books record (trip and shipment costs paid, then running costs, both from `gl_all_lines_v`), and colours each sale's real profit by whether it covers the period's running-cost share; see `docs/sales_period_profit.md`.
 
 ### Card Index link worklist (Needs IDs)
 

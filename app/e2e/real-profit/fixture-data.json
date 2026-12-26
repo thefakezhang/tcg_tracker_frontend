@@ -554,5 +554,39 @@
   "partners": [],
   "pokemon_grade_signals": [],
   "shipment_summary_v": [],
-  "stock_places": []
+  "stock_places": [],
+  "gl_all_lines_v": [
+    {
+      "entry_id": 1,
+      "account_id": 16,
+      "type": "expense",
+      "code": "6030",
+      "source": "expense",
+      "source_ref": "expense:1",
+      "amount_usd": "30.00",
+      "entry_date": "2026-06-01"
+    },
+    {
+      "entry_id": 2,
+      "account_id": 13,
+      "type": "expense",
+      "code": "6000",
+      "source": "expense",
+      "source_ref": "expense:2",
+      "amount_usd": "6.00",
+      "entry_date": "2026-06-02"
+    }
+  ],
+  "trip_expenses": [
+    {
+      "expense_id": 1,
+      "trip_id": 901,
+      "shipment_id": null
+    },
+    {
+      "expense_id": 2,
+      "trip_id": null,
+      "shipment_id": null
+    }
+  ]
 }
