@@ -181,6 +181,7 @@ app/
     GradeEvidencePanel.tsx # Per-grade bands, comps, demand, flags, and event annotations
     PriceEvidenceBadge.tsx # Independent semantic price evidence for image-curation candidates
     ImageAutoAcceptView.tsx # Catalog calibration, controls, capped canaries, run audit, and rollback
+    SealedRuleShops.tsx   # Image auto-accept: sealed shops switched on from held-out label proof, 10-read canary, approve or roll back (docs/sealed_rule_shops.md)
     InventoryEconomics.tsx # Line-level direct, landed, sale, and profit drill-down under Finances
     POSView.tsx            # Camera-first sale sessions and acquisition intake with exact recovery
     owned-inventory.ts     # Batched catalog-level Owned N read model
@@ -338,6 +339,7 @@ lib/
     en.ts                 # English translations (source of truth for keys)
     ja.ts                 # Japanese translations (must match en.ts keys exactly)
   image-autoaccept.ts     # Parses the auto-accept status RPC; readiness and display calculations
+  sealed-rule.ts          # Sealed shops: proof-link parser, the switch-on bar and pool, canary approvability and shop state (mirrors backend 000728; the database decides)
   image-curation-batch.ts # Typed parser for batch-accept RPC results (per-row savepoints)
   image-curation-geometry.ts # Crop-box geometry types and edit math
   image-curation-price-evidence.ts # Price-evidence types + bulk-action eligibility predicate
@@ -584,6 +586,9 @@ When the field is blank, the UI supplies a stable automatic reason so shutdown s
 The surface must never create page-level horizontal overflow.
 - Exact same-source repeat-memory auto-accept remains a separate conservative path and is not controlled by this generalized switch.
 - Backend architecture, activation, caps, scheduler behavior, and rollback are documented in `docs/image_curation_autoaccept.md` in the backend repository.
+- Sealed reads have their own rule-based path (backend #3401, migration 000728), with its own switch per shop: the **Sealed shops** section (`SealedRuleShops.tsx`, `lib/sealed-rule.ts`).
+A shop is switched on with proof of its held-out labels, then a 10-read canary is run and the operator approves it or rolls it back; only an approved, still-clean canary lets the poller run the shop.
+A `?sealedProof=` link prefills the label counts and the operator still taps and confirms; see `docs/sealed_rule_shops.md`.
 
 ### Targeted price refresh (redesign R6)
 

@@ -30,11 +30,16 @@ export interface AutoAcceptSourceStatus {
   daily_cap: number | null;
 }
 
+export const AUTO_ACCEPT_RUN_MODES = ["scheduled", "operator_canary", "sealed_rule_canary", "sealed_rule"] as const;
+export type AutoAcceptRunMode = (typeof AUTO_ACCEPT_RUN_MODES)[number];
+
 export interface AutoAcceptRun {
   run_uid: string;
   source_author_handle: string | null;
   candidate_kind: AutoAcceptKind | null;
-  execution_mode: "scheduled" | "operator_canary";
+  // The sealed-rule modes (backend 000728) share the run ledger; the status RPC
+  // leaves shadow runs out, so only the two promoting sealed modes reach here.
+  execution_mode: AutoAcceptRunMode;
   reason: string | null;
   requested_cap: number;
   started_at: string;
@@ -107,7 +112,9 @@ export function parseAutoAcceptStatus(raw: unknown): AutoAcceptStatus {
         candidate_kind: row.candidate_kind === "singles" || row.candidate_kind === "sealed"
           ? row.candidate_kind
           : null,
-        execution_mode: row.execution_mode === "operator_canary" ? "operator_canary" : "scheduled",
+        execution_mode: (AUTO_ACCEPT_RUN_MODES as readonly unknown[]).includes(row.execution_mode)
+          ? row.execution_mode as AutoAcceptRunMode
+          : "scheduled",
         reason: typeof row.reason === "string" ? row.reason : null,
         requested_cap: numberOr(row.requested_cap),
         started_at: row.started_at,
