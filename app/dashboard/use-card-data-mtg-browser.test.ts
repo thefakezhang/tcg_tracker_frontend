@@ -29,6 +29,9 @@ const flatRow: Record<string, unknown> = {
   is_foil: true,
   foil_type: "STANDARD",
   language: "en",
+  // Japan-only / English-only printing (backend 000737); null for a printing
+  // sold in more than one language.
+  printed_only_in: null,
   is_cedh_staple: false,
   is_cedh_exclusive: false,
   is_top_commander: false,

@@ -233,7 +233,7 @@ app/
     MoneyTiedUpCards.tsx  # Business Health cards for backend 000729: money tied up per trip (cash cost incl. lot-level costs, sold for money vs written off), weekly turnover chart and weeks of stock, old stock against the 15% target, latest trip's sell-through by price band
     MtgAliasesTab.tsx     # MTG text-variance alias manager (mtg_card_aliases)
     MtgCardIndex.tsx      # MTG catalog tab of the Card Index
-    MtgPrintingBadges.tsx # EN/JP language and foil badges beside an MTG card's name (table, tile, detail)
+    MtgPrintingBadges.tsx # EN/JP language, Japan-only and foil badges beside an MTG card's name (table, tile, detail)
     OwnedCountLine.tsx    # One-line owned/incoming signal on browse tiles and rows
     PokemonCardIndex.tsx  # Pokemon catalog tab of the Card Index (create/edit/merge/link attach/curator flags; create AND edit state edition + finish as typed axes)
     PokemonCuratorFlags.tsx # Shared JP-exclusive / Cute flag switches, row chips, and RPC writer (Card Detail Modal + Card Index)
@@ -286,6 +286,7 @@ app/
     source-availability.ts # Source filter options and per-source summary table selection
     lane-sources.ts       # Pokémon source selectors -> entry/exit source sets for pokemon_price_lanes_browser
     mtg-language.ts       # MTG language control: catalog codes, the browse predicate and the search RPC argument (docs/mtg_language_filter.md)
+    mtg-printed-only-in.ts # MTG "Printed in" control (Japan-only / English-only printings): values, the browse predicate and the search RPC argument (docs/mtg_printed_only_in_filter.md)
     source-run-control.ts # Run-control snapshot types and pure readiness/duration helpers
     theoretical-roi.ts    # Mark-to-market ROI read model (inventory_theoretical_roi_v)
     trip/                 # Per-trip workspace pieces
@@ -413,7 +414,7 @@ Each context follows the same pattern:
 
 - `useCardData()` is the main hook. It queries pre-computed summary read models with server-side pagination, sorting, and filtering. Pokémon uses `pokemon_price_summaries_browser_v`, which keeps counterpart-only English rows internal unless the exact summary grain has a positive JP bid. MTG browses `mtg_price_summaries_browser_v` (backend 000660), a flat join of the summaries and the card fields, and rebuilds the embedded `mtg_card_definitions_v` object client-side (`mtgBrowserRowToSummaryRow`); a source-filtered MTG browse and the Pokémon views still join card definitions via the `!inner` embed.
   **Why MTG is flat.** `mtg_card_definitions_v` is a view, so its embed goes through a computed relationship that PostgREST renders as a LATERAL subquery with its own LIMIT. That LIMIT stops Postgres applying the page's ORDER BY ... LIMIT before the join, so it joined and JSON-encoded every tier-1 summary row (261k) to return 50: 7-8 s against the authenticated role's 8 s `statement_timeout`, a 500 whenever it ran long (2026-11-19). The flat view sorts first and joins only the page, 11-158 ms. Do not move the MTG browse back onto the embed, and keep a new card field on both the view and `MTG_CARD_DEF_COLS`.
-- Filters: game, PSA mode, name search, card number, set (by NAME or code), single selected tier, and for MTG the card language (All, English only, Japanese only; `mtg-language.ts`, see `docs/mtg_language_filter.md`).
+- Filters: game, PSA mode, name search, card number, set (by NAME or code), single selected tier, and for MTG the card language (All, English only, Japanese only; `mtg-language.ts`, see `docs/mtg_language_filter.md`) and the printing's exclusivity (Any printing, Japan-only, English-only; `mtg-printed-only-in.ts`, see `docs/mtg_printed_only_in_filter.md`).
 The set box resolves typed text through `pokemon_set_search_v` (our set names plus artofpkm's JP/EN names) to the codes to filter on, falling back to a raw code ilike; codes are identifiers nobody should have to memorise ("vending" finds the vending sheets).
 - **Pokémon singles: the source selectors recompute the lane** (backend `docs/source_lanes.md`, #2890).
   Both selectors read from the operator's side (#2927): "Buy at X" buys the card from X (X's cheapest copy is the entry), and the "Sell to" menu leaves out unticked exit sites (untick every site, then tick one, to sell to exactly one); any mix is allowed, and `lane-sources.ts` turns the selectors into entry and exit source sets.
@@ -996,6 +997,7 @@ The same trap applies to a filter, not only a label.
 The MTG language control is a predicate on all three: `language=eq.<code>` on the flat view, `mtg_card_definitions_v.language=eq.<code>` through the `!inner` embed on a source-filtered browse (and on a source-filtered search, which the RPC does not model), and `p_language` on `search_mtg_price_summaries` (backend 000724).
 A path that drops it does not fail; it lists every language under a control that says otherwise, and the pager counts rows the page never shows.
 `use-card-data-mtg-language.test.tsx` pins the predicate on each path, on the read that is counted and paged; see `docs/mtg_language_filter.md`.
+The "Printed in" control works the same way with `printed_only_in` and `p_printed_only_in` (backend 000737), pinned by `use-card-data-mtg-printed-only-in.test.tsx`; see `docs/mtg_printed_only_in_filter.md`.
 
 Backend contracts: `docs/commander_demand_signal.md`, `docs/mtgtop8_format_meta.md`, `docs/mtg_language_filter.md`.
 
@@ -1024,6 +1026,7 @@ own data hook and modal, because sealed products differ structurally from cards:
 The lot workspace (`LotManager` add-card search results, lot lines, and the sale cart) shows the same badges with the card uid, on the line below the name; see `docs/lot_inventory_economics.md`.
 The catalog stores `jp`, not the UI locale `ja`; `mtgLanguageLabel` is the one place that maps it, and the Language column uses it too.
 The MTG browser's language control (All, English only, Japanese only) lists one language's rows; its values are the same catalog codes and its labels come from `mtgLanguageLabel` (`docs/mtg_language_filter.md`).
+A printing that exists only in Japanese (`printed_only_in = 'jp'`) also gets a "Japan only" badge from `MtgPrintingBadges`, on either of its language rows; English-only printings get none, and the "Printed in" control filters on both (`docs/mtg_printed_only_in_filter.md`).
 - The Sealed browser multi-select keys every row by `product_id + sealed_condition + variant_edition`, works in list and grid layouts without opening the detail dialog, and clears when a page, page size, filter, or sort changes.
 `AddToPlanAction` sends bounded per-variant quantities and ceilings to `add_sealed_to_purchase_plan`, keeps partial failures visible, and retries only unresolved exact variants.
 - The Purchase Planner reads exact sealed candidates from `pokemon_sealed_purchase_candidate_listings_v` and writes condition and edition for both selected and manually entered lines.
@@ -1046,9 +1049,9 @@ The authoritative schema is `docs/schema.md` in the backend repository; this tab
 |-------|-------------|
 | `pokemon_card_definitions` | card_id, regional_name, english_name, set_code, card_number, misc_info, edition, foil_treatment, image_url |
 | `mtg_card_definitions` | card_id, card_uid, mtg_universal_id, language (catalog code `en` or `jp`), is_foil, local_name; one row per (printing, language, finish) |
-| `mtg_card_definitions_v` (view) | the above joined to `mtg_universal_cards` (regional_name, set_code, card_number, misc_info, image_url, foil_type), plus the EDHREC and mtgtop8 labels and their provenance (see **MTG card labels**) |
-| `mtg_price_summaries_browser_v` (view) | the MTG browse page's flat read: every summary column plus the card fields of `mtg_card_definitions_v`, `language` included (backend 000660) |
-| `search_mtg_price_summaries(...)` (RPC) | the MTG typed search: tokens or identifiers, card number, set code, the browse filters, tag columns and `p_language`, returning each row's card as jsonb and the exact total (backend 000501, 000664, 000724) |
+| `mtg_card_definitions_v` (view) | the above joined to `mtg_universal_cards` (regional_name, set_code, card_number, misc_info, image_url, foil_type, printed_only_in), plus the EDHREC and mtgtop8 labels and their provenance (see **MTG card labels**) |
+| `mtg_price_summaries_browser_v` (view) | the MTG browse page's flat read: every summary column plus the card fields of `mtg_card_definitions_v`, `language` included (backend 000660), and `printed_only_in` (`jp`, `en` or NULL: the printing exists only in that language, backend 000737) |
+| `search_mtg_price_summaries(...)` (RPC) | the MTG typed search: tokens or identifiers, card number, set code, the browse filters, tag columns, `p_language` and `p_printed_only_in`, returning each row's card as jsonb and the exact total (backend 000501, 000664, 000724, 000737) |
 | `pokemon_market_listings` / `mtg_market_listings` | card_id, price_type (Buy/Sell), price, currency, psa_grade, condition, location_id, seller_text, price_p25/price_p75 (spread of the comps or, for Surugaya, of every store's offer) |
 | `currencies` | code (PK), symbol |
 | `exchange_rates` | from_currency, to_currency, rate |

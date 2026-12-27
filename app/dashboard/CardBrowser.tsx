@@ -76,6 +76,11 @@ import {
   type MtgLanguageFilter,
 } from "./mtg-language";
 import {
+  DEFAULT_MTG_PRINTED_ONLY_IN_FILTER,
+  MTG_PRINTED_ONLY_IN_FILTERS,
+  type MtgPrintedOnlyInFilter,
+} from "./mtg-printed-only-in";
+import {
   ownedInventoryKey,
   useOwnedInventoryCounts,
   type OwnedInventoryIdentity,
@@ -174,6 +179,10 @@ export default function CardBrowser() {
   // Japanese copies (mtg-language.ts). Applied server-side on every MTG read
   // path, so the count and pages describe the chosen language's rows.
   const [mtgLanguage, setMtgLanguage] = useState<MtgLanguageFilter>(DEFAULT_MTG_LANGUAGE_FILTER);
+  // MTG printings that exist only in Japanese or only in English
+  // (mtg-printed-only-in.ts). A property of the printing, so it combines with
+  // the language control above rather than repeating it.
+  const [mtgPrintedOnlyIn, setMtgPrintedOnlyIn] = useState<MtgPrintedOnlyInFilter>(DEFAULT_MTG_PRINTED_ONLY_IN_FILTER);
   const [cuteOnly, setCuteOnly] = useState(false); // manual "cute" flag (293)
   // Exit must be a completed transaction rather than a third party's estimate.
   const [soldEvidenceOnly, setSoldEvidenceOnly] = useState(false);
@@ -275,6 +284,7 @@ export default function CardBrowser() {
       japanExclusivity,
       mtgTags,
       mtgLanguage,
+      mtgPrintedOnlyIn,
       cuteOnly,
       minBuyPrice: minBuyPrice !== "" ? Number(minBuyPrice) : null,
       minSellPrice: minSellPrice !== "" ? Number(minSellPrice) : null,
@@ -412,6 +422,7 @@ export default function CardBrowser() {
     setPromosOnly(false);
     setJapanExclusivity((current) => current.size === 0 ? current : new Set());
     setMtgLanguage(DEFAULT_MTG_LANGUAGE_FILTER);
+    setMtgPrintedOnlyIn(DEFAULT_MTG_PRINTED_ONLY_IN_FILTER);
     setWeakEvidenceOnly(false);
     setMinBuyPrice("");
     setMinSellPrice("");
@@ -434,7 +445,7 @@ export default function CardBrowser() {
   useEffect(() => {
     setPage(0);
     setRowSelection({});
-  }, [search, searchCardNumber, searchSetCode, selectedTier, sellRegion, requiredSource, sourceSide, excludedExits, rarity, promosOnly, soldEvidenceOnly, measuredExitsOnly, japanExclusivity, mtgTags, mtgLanguage, cuteOnly, minBuyPrice, minSellPrice, roiFloor, roiCeiling, psaMode, sortColumn, sortAsc, pageSize]);
+  }, [search, searchCardNumber, searchSetCode, selectedTier, sellRegion, requiredSource, sourceSide, excludedExits, rarity, promosOnly, soldEvidenceOnly, measuredExitsOnly, japanExclusivity, mtgTags, mtgLanguage, mtgPrintedOnlyIn, cuteOnly, minBuyPrice, minSellPrice, roiFloor, roiCeiling, psaMode, sortColumn, sortAsc, pageSize]);
 
   useEffect(() => {
     setHeaderActions(null);
@@ -830,6 +841,43 @@ export default function CardBrowser() {
                       data-language={value}
                     >
                       {mtgLanguageOptionLabel(value)}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
+        {activeGame === "mtg" && (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  variant={mtgPrintedOnlyIn === "all" ? "outline" : "default"}
+                  className="h-11 shrink-0 sm:h-8"
+                  data-testid="browser-mtg-printed-only-in"
+                />
+              }
+              title={t("cardBrowser.mtgPrintedOnlyInHint")}
+            >
+              {t(`cardBrowser.mtgPrintedOnlyIn.${mtgPrintedOnlyIn}.button`)}
+              <ChevronDown className="ml-1 size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>{t("cardBrowser.mtgPrintedOnlyInLabel")}</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={mtgPrintedOnlyIn}
+                  onValueChange={(value) => setMtgPrintedOnlyIn(value as MtgPrintedOnlyInFilter)}
+                >
+                  {MTG_PRINTED_ONLY_IN_FILTERS.map((value) => (
+                    <DropdownMenuRadioItem
+                      key={value}
+                      value={value}
+                      className="min-h-11 sm:min-h-0"
+                      data-printed-only-in={value}
+                    >
+                      {t(`cardBrowser.mtgPrintedOnlyIn.${value}.option`)}
                     </DropdownMenuRadioItem>
                   ))}
                 </DropdownMenuRadioGroup>

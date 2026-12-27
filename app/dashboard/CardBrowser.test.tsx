@@ -713,6 +713,66 @@ describe("CardBrowser MTG language", () => {
   });
 });
 
+describe("CardBrowser MTG printed-only-in", () => {
+  it("offers the Printed in control for MTG only", async () => {
+    render(<CardBrowser />);
+    expect(screen.queryByTestId("browser-mtg-printed-only-in")).toBeNull();
+    cleanup();
+
+    mocks.activeGame = "mtg";
+    render(<CardBrowser />);
+    await act(async () => {});
+    expect(screen.getByTestId("browser-mtg-printed-only-in").textContent)
+      .toContain("cardBrowser.mtgPrintedOnlyIn.all.button");
+  });
+
+  it("defaults to any printing and sends the choice to the data hook beside the language", async () => {
+    mocks.activeGame = "mtg";
+    render(<CardBrowser />);
+    await act(async () => {});
+    expect(mocks.useCardData).toHaveBeenLastCalledWith(expect.objectContaining({
+      mtgLanguage: "all",
+      mtgPrintedOnlyIn: "all",
+    }));
+
+    const trigger = screen.getByTestId("browser-mtg-printed-only-in");
+    expect(trigger.className).toContain("h-11");
+    expect(trigger.className).toContain("sm:h-8");
+    fireEvent.click(trigger);
+    const items = await screen.findAllByRole("menuitemradio");
+    expect(items.map((item) => item.getAttribute("data-printed-only-in"))).toEqual(["all", "jp", "en"]);
+    for (const item of items) expect(item.className).toContain("min-h-11");
+
+    fireEvent.click(items[1]);
+    await waitFor(() => expect(mocks.useCardData).toHaveBeenLastCalledWith(expect.objectContaining({
+      mtgPrintedOnlyIn: "jp",
+      mtgLanguage: "all",
+    })));
+    expect(screen.getByTestId("browser-mtg-printed-only-in").textContent)
+      .toContain("cardBrowser.mtgPrintedOnlyIn.jp.button");
+  });
+
+  it("returns to any printing when the game changes", async () => {
+    mocks.activeGame = "mtg";
+    const { rerender } = render(<CardBrowser />);
+    await act(async () => {});
+    fireEvent.click(screen.getByTestId("browser-mtg-printed-only-in"));
+    fireEvent.click((await screen.findAllByRole("menuitemradio"))[2]);
+    await waitFor(() => expect(mocks.useCardData).toHaveBeenLastCalledWith(expect.objectContaining({
+      mtgPrintedOnlyIn: "en",
+    })));
+
+    mocks.activeGame = "pokemon";
+    rerender(<CardBrowser />);
+    mocks.activeGame = "mtg";
+    rerender(<CardBrowser />);
+    await waitFor(() => expect(mocks.useCardData).toHaveBeenLastCalledWith(expect.objectContaining({
+      activeGame: "mtg",
+      mtgPrintedOnlyIn: "all",
+    })));
+  });
+});
+
 describe("CardBrowser grid selection", () => {
   // The grid is the default on phones and what the operator normally browses in,
   // but selection lived only in the table's checkbox column - so every
