@@ -13,12 +13,16 @@ import type { CardDefinition } from "./use-card-data";
 // the name wherever an MTG card is identified.
 //
 // Language is always shown. Finish is shown only for foils - nonfoil is the
-// default reading, matching the Card Index convention.
+// default reading, matching the Card Index convention. A printing that exists
+// only in Japanese also says so ("Japan only", printed_only_in = "jp", backend
+// 000737), on whichever of its language rows is shown; English-only printings
+// get no badge, because most English promos are English-only and a badge on
+// that many rows would stop being read. The Card Browser filters on both.
 export function MtgPrintingBadges({
   card,
   className = "",
 }: {
-  card: Pick<CardDefinition, "language" | "is_foil" | "foil_type">;
+  card: Pick<CardDefinition, "language" | "is_foil" | "foil_type"> & Partial<Pick<CardDefinition, "printed_only_in">>;
   className?: string;
 }) {
   const { t } = useTranslation();
@@ -27,7 +31,8 @@ export function MtgPrintingBadges({
   const foil = card.is_foil === true;
   const foilType = card.foil_type?.trim();
   const foilLabel = foilType && foilType !== "STANDARD" ? foilType : t("foil.foil");
-  if (!languageLabel && !foil) return null;
+  const japanOnly = card.printed_only_in === "jp";
+  if (!languageLabel && !foil && !japanOnly) return null;
   return (
     <span className={`inline-flex shrink-0 items-center gap-1 ${className}`}>
       {languageLabel && (
@@ -39,6 +44,16 @@ export function MtgPrintingBadges({
           data-testid="mtg-language-badge"
         >
           {languageLabel.code}
+        </Badge>
+      )}
+      {japanOnly && (
+        <Badge
+          variant="outline"
+          className="h-auto px-1.5 py-px"
+          title={t("mtgPrinting.japanOnlyHint")}
+          data-testid="mtg-japan-only-badge"
+        >
+          {t("mtgPrinting.japanOnly")}
         </Badge>
       )}
       {foil && (

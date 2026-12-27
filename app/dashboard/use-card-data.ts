@@ -41,6 +41,12 @@ import {
   mtgSearchLanguageArgs,
   type MtgLanguageFilter,
 } from "./mtg-language";
+import {
+  applyMtgPrintedOnlyInQuery,
+  mtgSearchPrintedOnlyInArgs,
+  type MtgPrintedOnlyIn,
+  type MtgPrintedOnlyInFilter,
+} from "./mtg-printed-only-in";
 import type { PriceKind } from "@/lib/price-kind";
 import { MEASURED_EXIT_EVIDENCE, type ExitEvidence } from "@/lib/exit-evidence";
 import {
@@ -232,6 +238,10 @@ export interface CardDefinition {
   is_foil?: boolean | null;
   foil_type?: string | null;
   language?: string | null;
+  // "jp" / "en" when the printing exists only in that language, else null
+  // (backend 000737, mtg-printed-only-in.ts). Describes the printing, so both
+  // language rows of one printing carry the same value.
+  printed_only_in?: MtgPrintedOnlyIn | null;
   // EDHREC-derived labels and their provenance (000564, 000566). MTG-only.
   // MtgTagFlags and MtgLabelProvenance in mtg-tags.ts own these names; the
   // shapes are structurally identical, so MtgLabelEvidence takes either.
@@ -313,7 +323,7 @@ export const POKEMON_CARD_DEF_COLS =
 export const MTG_LABEL_COLS =
   "is_cedh_staple, is_cedh_exclusive, is_top_commander, edhrec_tags_reason, edhrec_tags_evidence_url, edhrec_tags_as_of, is_commander_stockable, commander_demand_reason, commander_demand_evidence_url, commander_demand_as_of, is_standard_played, is_modern_played, is_legacy_played, is_cedh_played, format_play";
 export const MTG_CARD_DEF_COLS =
-  `card_id, card_uid, regional_name, set_code, card_number, misc_info, image_url, is_foil, foil_type, language, ${MTG_LABEL_COLS}`;
+  `card_id, card_uid, regional_name, set_code, card_number, misc_info, image_url, is_foil, foil_type, language, printed_only_in, ${MTG_LABEL_COLS}`;
 
 // The MTG browse page reads this flat view (backend migration 000660) rather
 // than embedding mtg_card_definitions_v. A view has no foreign key, so that
@@ -873,6 +883,10 @@ export function useCardData(options: {
   mtgTags: ReadonlySet<MtgTagDimension>;
   // MTG only: one card language, or "all" (mtg-language.ts).
   mtgLanguage: MtgLanguageFilter;
+  // MTG only: printings that exist only in Japanese or only in English, or
+  // "all" (mtg-printed-only-in.ts). Optional so a caller that predates it
+  // reads every printing.
+  mtgPrintedOnlyIn?: MtgPrintedOnlyInFilter;
   cuteOnly: boolean;
   minBuyPrice: number | null;
   minSellPrice: number | null;
@@ -910,6 +924,7 @@ export function useCardData(options: {
     japanExclusivity,
     mtgTags,
     mtgLanguage,
+    mtgPrintedOnlyIn = "all",
     cuteOnly,
     minBuyPrice,
     minSellPrice,
@@ -942,7 +957,7 @@ export function useCardData(options: {
   useEffect(() => {
     fetchPage();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeGame, psaMode, dSearch, dCardNumber, dSetCode, selectedTier, sellRegion, requiredSource, sourceSide, laneKey, rarity, promosOnly, soldEvidenceOnly, measuredExitsOnly, japanExclusivity, mtgTags, mtgLanguage, cuteOnly, minBuyPrice, minSellPrice, roiFloor, roiCeiling, sortColumn, sortAsc, exitPercentile, page, pageSize]);
+  }, [activeGame, psaMode, dSearch, dCardNumber, dSetCode, selectedTier, sellRegion, requiredSource, sourceSide, laneKey, rarity, promosOnly, soldEvidenceOnly, measuredExitsOnly, japanExclusivity, mtgTags, mtgLanguage, mtgPrintedOnlyIn, cuteOnly, minBuyPrice, minSellPrice, roiFloor, roiCeiling, sortColumn, sortAsc, exitPercentile, page, pageSize]);
 
   async function fetchPage() {
     if (abortRef.current) abortRef.current.abort();
@@ -1073,6 +1088,8 @@ export function useCardData(options: {
       // builder is what both browse paths read, so each counts, sorts and pages
       // only the chosen language's rows.
       query = applyMtgLanguageQuery(query, flatMtg ? null : cardDefTable, mtgLanguage);
+      // Likewise p_printed_only_in on the search RPC (backend 000737).
+      query = applyMtgPrintedOnlyInQuery(query, flatMtg ? null : cardDefTable, mtgPrintedOnlyIn);
     }
     query = applySoldEvidenceQuery(query, soldEvidenceOnly);
     query = applyMeasuredExitQuery(query, measuredExitsOnly);
@@ -1174,6 +1191,8 @@ export function useCardData(options: {
             // Absent for "all", so the default search is the request the
             // function answered before p_language existed (backend 000724).
             ...mtgSearchLanguageArgs(mtgLanguage),
+            // Absent for "all", like p_language.
+            ...mtgSearchPrintedOnlyInArgs(mtgPrintedOnlyIn),
             p_sort: sortCol,
             p_ascending: sortAsc,
             p_limit: pageSize,

@@ -74,7 +74,7 @@ describe("Pokemon card-definition variant propagation", () => {
     // The identity half, pinned literally: these are the columns every MTG
     // surface reads, and a Pokemon variant change must never reach them.
     expect(MTG_CARD_DEF_COLS).toBe(
-      "card_id, card_uid, regional_name, set_code, card_number, misc_info, image_url, is_foil, foil_type, language"
+      "card_id, card_uid, regional_name, set_code, card_number, misc_info, image_url, is_foil, foil_type, language, printed_only_in"
       + `, ${MTG_LABEL_COLS}`,
     );
     expect(cardSummarySelect("mtg", "mtg_card_definitions_v"))
