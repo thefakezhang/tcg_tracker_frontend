@@ -32,6 +32,16 @@ describe("image auto-accept status", () => {
     expect(status.recent_runs[0].reason).toBe("manual first batch");
   });
 
+  it("labels the sealed-rule runs that share the ledger instead of calling them scheduled", () => {
+    const modes = parseAutoAcceptStatus({
+      recent_runs: ["sealed_rule_canary", "sealed_rule", "something_new"].map((execution_mode, index) => ({
+        run_uid: `run-${index}`, started_at: "now", execution_mode,
+      })),
+    }).recent_runs.map((run) => run.execution_mode);
+
+    expect(modes).toEqual(["sealed_rule_canary", "sealed_rule", "scheduled"]);
+  });
+
   it("reports the fixed 381-review gate and remaining queue", () => {
     const source = parseAutoAcceptStatus({
       sources: [{

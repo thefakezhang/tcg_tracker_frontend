@@ -16,6 +16,7 @@ import {
   unreviewedSamples,
 } from "@/lib/image-autoaccept";
 import CurationCorrections from "./CurationCorrections";
+import SealedRuleShops from "./SealedRuleShops";
 import { useSupabaseQuery, QueryError } from "./use-query";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -442,6 +443,8 @@ export default function ImageAutoAcceptView() {
           </div>
         )}
       </section>
+
+      <SealedRuleShops globalEnabled={globalEnabled} />
 
       {selected && (
         <section className="space-y-3">
