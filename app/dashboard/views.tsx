@@ -3,7 +3,7 @@ import ViewLoading from "./ViewLoading";
 import { useEffect, useRef, type ReactNode } from "react";
 import {
   Boxes, CalendarDays, ClipboardCheck, DollarSign, Filter, Landmark, Library, PackageOpen,
-  ArrowLeftRight, HandCoins, JapaneseYen, Languages, Map as MapIcon, Package, Plane, Receipt, ScanLine, ScanSearch, Send, ShieldCheck, ShoppingBasket, Store, Trophy, Truck, Users, Activity, type LucideIcon } from "lucide-react";
+  ArrowLeftRight, HandCoins, JapaneseYen, Languages, Map as MapIcon, Package, Plane, Receipt, ScanLine, ScanSearch, Send, ShoppingBasket, Store, Trophy, Truck, Users, Activity, type LucideIcon } from "lucide-react";
 import type { TranslationKey } from "@/lib/i18n";
 import { MATCH_REVIEW_SENTINEL, useReviewQueueNavigation } from "./ReviewQueueNavigationContext";
 import { LOTS_SENTINEL, SHIPMENTS_SENTINEL } from "./SourcingNavigationContext";
@@ -21,7 +21,6 @@ const CardIndexView = dynamic(() => import("./CardIndexView"), { loading: ViewLo
 const MatchReviewView = dynamic(() => import("./MatchReviewView"), { loading: ViewLoading });
 const SourceHealthView = dynamic(() => import("./SourceHealthView"), { loading: ViewLoading });
 const EventsCalendarView = dynamic(() => import("./EventsCalendarView"), { loading: ViewLoading });
-const ImageAutoAcceptView = dynamic(() => import("./ImageAutoAcceptView"), { loading: ViewLoading });
 const CustomersView = dynamic(() => import("./CustomersView"), { loading: ViewLoading });
 const ReachOutView = dynamic(() => import("./ReachOutView"), { loading: ViewLoading });
 const ShoppingListView = dynamic(() => import("./ShoppingListView"), { loading: ViewLoading });
@@ -86,7 +85,6 @@ export const VIEWS: ViewDef[] = [
   { sentinel: -22, slug: "mercari", group: "catalog.section", icon: Store, sidebarKey: "mercari.nav", titleKey: "mercari.tabTitle", render: () => <MercariTab key="mercari" /> },
   // Lives with the curation surfaces: it governs what the image-curation
   // pipeline auto-promotes, so the operator looks for it next to the queues.
-  { sentinel: -15, slug: "auto-accept", group: "curation.title", icon: ShieldCheck, sidebarKey: "autoAccept.title", titleKey: "autoAccept.title", render: () => <ImageAutoAcceptView key="image-autoaccept" /> },
   { sentinel: -7, slug: "customers", group: "customers.section", icon: Users, sidebarKey: "customers.title", titleKey: "customers.title", render: () => <CustomersView key="customers" /> },
   { sentinel: -8, slug: "reachout", group: "customers.section", icon: Send, sidebarKey: "reachout.title", titleKey: "reachout.title", render: () => <ReachOutView key="reachout" /> },
   { sentinel: -10, slug: "shopping-list", group: "customers.section", icon: Filter, sidebarKey: "shoppingList.title", titleKey: "shoppingList.title", render: () => <ShoppingListView key="shopping-list" /> },

@@ -180,8 +180,6 @@ app/
     CustomersView.tsx     # Customer CRM: customers plus exact wishlist and criteria wants
     GradeEvidencePanel.tsx # Per-grade bands, comps, demand, flags, and event annotations
     PriceEvidenceBadge.tsx # Independent semantic price evidence for image-curation candidates
-    ImageAutoAcceptView.tsx # Catalog calibration, controls, capped canaries, run audit, and rollback
-    SealedRuleShops.tsx   # Image auto-accept: sealed shops switched on from held-out label proof, 10-read canary, approve or roll back (docs/sealed_rule_shops.md)
     InventoryEconomics.tsx # Line-level direct, landed, sale, and profit drill-down under Finances
     POSView.tsx            # Camera-first sale sessions and acquisition intake with exact recovery
     owned-inventory.ts     # Batched catalog-level Owned N read model
@@ -199,7 +197,6 @@ app/
     GameContext.tsx       # Active game (pokemon/mtg/pokemon_sealed) + PSA mode
     GradeEvidencePanel.tsx # Per-grade bands, comps, demand, flags, and event annotations
     HeaderContext.tsx     # Dynamic header actions slot
-    ImageAutoAcceptView.tsx # Catalog calibration, controls, capped canaries, run audit, and rollback
     ImageGeometryEditor.tsx # Drag-handle editor for a candidate's card/price crop boxes
     InventoryConsignmentSheet.tsx # Sheet for a holding's consignment state and consignment-sale booking
     InventoryEconomics.tsx # Line-level direct, landed, sale, and profit drill-down under Finances
@@ -339,8 +336,6 @@ lib/
     index.ts              # useTranslation() hook, t() function, TranslationKey type
     en.ts                 # English translations (source of truth for keys)
     ja.ts                 # Japanese translations (must match en.ts keys exactly)
-  image-autoaccept.ts     # Parses the auto-accept status RPC; readiness and display calculations
-  sealed-rule.ts          # Sealed shops: proof-link parser, the switch-on bar and pool, canary approvability and shop state (mirrors backend 000728; the database decides)
   image-curation-batch.ts # Typed parser for batch-accept RPC results (per-row savepoints)
   image-curation-geometry.ts # Crop-box geometry types and edit math
   image-curation-price-evidence.ts # Price-evidence types + bulk-action eligibility predicate
@@ -568,28 +563,13 @@ Nested interactive controls stop their own events so they do not activate the ro
 - `PriceEvidenceBadge` renders that distinction for singles and sealed candidates, while `lib/image-curation-price-evidence.ts` limits bulk-action eligibility to evidence that mirrors the backend predicate.
 - The database remains authoritative and rejects every automatic approval path when semantic price evidence is absent or below its source-safe threshold.
 
-### Calibrated image auto-accept
+### Calibrated image auto-accept (no page)
 
-- `ImageAutoAcceptView.tsx` is registered under Catalog because it is a source-quality and catalog-operations workflow, not ordinary candidate curation.
-- `lib/image-autoaccept.ts` parses the authenticated status RPC and owns source readiness, remaining-review, and display calculations.
-- Calibration is independent for each source, product kind, and exact classifier fingerprint.
-The reviewer presents the frozen item crop, price crop, catalog match, amount, grade or condition, identity confidence, semantic method, and source link together before one complete-listing verdict is recorded.
-- `Correct latest label` reopens the source's newest current label and passes its label UUID as the append-only supersession guard.
-It never edits or deletes the original verdict.
-- The database, not the browser, enforces 381 included labels, zero failures, the 99 percent Wilson lower-bound gate, exact-fingerprint freshness, source and global controls, and all run caps.
-- Global enablement also requires a non-empty clean operator canary for the source's exact fingerprint.
-The scheduler and promotion RPC recheck this gate even when the global switch was already on for another source.
-- The UI exposes the global emergency stop, source enable or disable, a reasoned source-scoped canary that can run while the scheduler stays globally stopped, recent run results, and audited rollback.
-Enablement, canaries, rollback, and every non-pass label require an operator note.
-- Emergency stop and source disable are the exception to typed-note entry.
-When the field is blank, the UI supplies a stable automatic reason so shutdown stays one tap and the database event remains attributable.
-- Source cards use wrapping grids instead of tables, evidence collapses to one column on phones, and every action has at least a 44px target.
-The surface must never create page-level horizontal overflow.
-- Exact same-source repeat-memory auto-accept remains a separate conservative path and is not controlled by this generalized switch.
-- Backend architecture, activation, caps, scheduler behavior, and rollback are documented in `docs/image_curation_autoaccept.md` in the backend repository.
-- Sealed reads have their own rule-based path (backend #3401, migration 000728), with its own switch per shop: the **Sealed shops** section (`SealedRuleShops.tsx`, `lib/sealed-rule.ts`).
-A shop is switched on with proof of its held-out labels, then a 10-read canary is run and the operator approves it or rolls it back; only an approved, still-clean canary lets the poller run the shop.
-A `?sealedProof=` link prefills the label counts and the operator still taps and confirms; see `docs/sealed_rule_shops.md`.
+- The app has no auto-accept page.
+The Image auto-accept page under Catalog (source calibration, the global stop, source and sealed-shop switches, canaries, run audit and rollback) was removed in December 2026 at the operator's request: they never used it, and auto-accept is run from the backend.
+- Nothing about the gates moved with it.
+The database still enforces calibration, the canary, the caps and the global and per-source switches, and the scheduler, promotion and rollback RPCs are unchanged; see `docs/image_curation_autoaccept.md` in the backend repository.
+- What the app still shows of auto-accept is read-only: the curation workspace's `auto_approved` tab (spot check and Reverse) and each source's auto-accept state on the Buybacks tab.
 
 ### Targeted price refresh (redesign R6)
 
@@ -689,7 +669,6 @@ There is no routine Pass action.
 - The `price_below_exit` watch is evaluated client-side on the watchlist: a watch has fired when the current price sits at or below the flagged price (fired count banner + per-card badge in `DecisionWatchlist`).
 There is still no push notification path; the watchlist is the alert surface.
 - `DecisionOutcomes` (Browse > Outcomes tab, Pokemon) reads `deal_outcome_summary_v` + the decided rows of `deal_opportunity_outcomes_v`: every seen opportunity classified taken / dismissed / dismissed-then-bought / implicit-pass / open.
-- `CurationCorrections` (bottom of Image auto-accept) reads `curation_corrections_summary_v`: per-buyer curator fix rates over decided rows, rejects carried separately.
 Watch sends the exact grade signal plus browser prices and ROI to `record_deal_decision`.
 Dismiss calls `dismiss_deal_opportunity` and requires a reason for the exceptional deliberate rejection.
 - Watch is one primitive, not a second client list.
