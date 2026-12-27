@@ -419,6 +419,11 @@ export default function ImageAutoAcceptView() {
       {message && <div role="status" className="break-words rounded-lg border bg-muted/30 p-3 text-sm">{message}</div>}
       {statusQuery.error && <QueryError error={statusQuery.error} onRetry={statusQuery.retry} />}
 
+      {/* Above the source cards: the status lists every source, kind and
+          fingerprint ever calibrated (over a hundred cards), so a section
+          below them is a long scroll away on a phone. */}
+      <SealedRuleShops globalEnabled={globalEnabled} />
+
       <section className="space-y-3">
         <div>
           <h2 className="font-semibold">{t("autoAccept.sourceReadiness")}</h2>
@@ -443,8 +448,6 @@ export default function ImageAutoAcceptView() {
           </div>
         )}
       </section>
-
-      <SealedRuleShops globalEnabled={globalEnabled} />
 
       {selected && (
         <section className="space-y-3">
