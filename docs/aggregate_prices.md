@@ -14,6 +14,7 @@ The function rebuilds three **parts**, and a part is the unit everything below i
 
 A card part is every condition tier and then the graded (PSA) slice, each written to the summaries (the lane chosen by the backend's `compute_price_lanes`) and to the per-source snapshot.
 The sealed part prices its lanes with its own SQL (`computeAndInsertSealed`).
+It reads no row from a retired source (`SEALED_RETIRED_SOURCES`, today only PriceCharting, retired 2026-12-28 because 130point covers eBay better), neither in the lanes nor in the per-source snapshot, so a product whose only listings are PriceCharting's has no summary row; the card lanes have left it out since backend 000678.
 What a lane is, and why each rule exists, is described in AGENTS.md under Data Fetching.
 
 ## Architecture
