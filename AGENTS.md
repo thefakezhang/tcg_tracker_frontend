@@ -660,7 +660,7 @@ Non-goals: S3 does not calculate costs, annualized returns, raw-to-grade EV, or 
 
 - `CardBrowser` records the actual purchasable opportunity on each visible Pokémon row, and `CardDetailModal` records each actual Sell listing when opened.
 `opportunity-exposures.ts` builds stable candidate keys and sends batches to `record_deal_opportunity_exposures`.
-Card Ladder, Collectr, and PriceCharting are excluded because they are indicator sources rather than inventory the operator can buy (they can still be a summary row's exit, labelled `est.`; they are never its entry).
+Card Ladder, Collectr, and PriceCharting are excluded because they are indicator sources rather than inventory the operator can buy (Card Ladder can still be a summary row's exit, labelled `est.`; Collectr and PriceCharting are retired and price nothing; none is ever an entry).
 - `DecisionActions` is the one Watch and optional Dismiss control, used by Card Browser rows (both the list column and the grid tile footer), the Card Detail Modal, and every grade card in `GradeEvidencePanel`.
 It is Pokemon-only, because `record_deal_decision` resolves pokemon cards.
 - The watchlist filters by **trip**. `record_deal_decision` tags a watch with the trip underway the day it was made, backend `000520` exposes that on `active_deal_watchlist_v`, and a trigger retires a trip's watches when the trip closes.
@@ -1019,7 +1019,7 @@ The planner ledger, buyer instruction, and appended sheet columns retain those a
 Over-promise is named in text and never communicated by red color alone.
 When the exact holding row is absent, the product ID remains the stable fallback identity.
 - The `aggregate-prices` edge function's `computeAndInsertSealed()` populates
-  `pokemon_sealed_price_summaries` (the same one-lane JP-entry / NA-exit rule and kind precedence as cards).
+  `pokemon_sealed_price_summaries` (the same one-lane JP-entry / NA-exit rule and kind precedence as cards), reading no row from a retired source (PriceCharting since 2026-12-28).
 - **RLS note:** the views run as their owner and bypass base-table RLS, so browse works regardless. But
   `SealedDetailModal`/buy-list features read the **raw** `pokemon_sealed_market_listings` /
   `pokemon_sealed_products` / `pokemon_sealed_buylist_entries` tables, which need permissive policies

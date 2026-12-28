@@ -527,6 +527,14 @@ async function computeAndInsert(
   return result.rowCount ?? 0;
 }
 
+// Retired sources, as a SQL list of location names. The sealed pass and the
+// per-source sealed snapshot read none of their rows, so such a row is never an
+// entry, an exit, or a reason for a summary row to exist. PriceCharting was
+// retired on 2026-12-28 (operator: 130point covers eBay better; backend #3617);
+// its existing rows stay in the table, unread. The card lanes have excluded it
+// since compute_price_lanes (backend 000678).
+const SEALED_RETIRED_SOURCES = "('pricecharting')";
+
 // computeAndInsertSealed is the same rule for sealed products. Identity is
 // (product_id, sealed_condition, variant_edition); there is no PSA grade and no
 // condition tier, so no slice filtering.
@@ -563,6 +571,7 @@ async function computeAndInsertSealed(
       JOIN currencies c ON c.code = ml.currency
       JOIN locations l ON l.location_id = ml.location_id
       LEFT JOIN exchange_rates er ON er.from_currency = ml.currency AND er.to_currency = 'USD'
+      WHERE l.name NOT IN ${SEALED_RETIRED_SOURCES}
     ),
     -- The central sold price per sealed group. Same reasoning as the card
     -- lane: a sold is an observation, so its middle is what a sale realises
@@ -863,6 +872,7 @@ async function insertBySourceSealed(
       JOIN currencies c ON c.code = ml.currency
       JOIN locations l ON l.location_id = ml.location_id
       LEFT JOIN exchange_rates er ON er.from_currency = ml.currency AND er.to_currency = 'USD'
+      WHERE l.name NOT IN ${SEALED_RETIRED_SOURCES}
     ),
     labeled AS (
       SELECT

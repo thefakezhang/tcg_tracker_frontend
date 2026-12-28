@@ -241,6 +241,29 @@ function events(text: string): RebuildEvent[] {
     .map((line) => JSON.parse(line) as RebuildEvent);
 }
 
+describe("sealed part", () => {
+  // A retired source's rows stay in the listings table but are read by nothing:
+  // neither the lane (entry, exit, the reason a summary row exists) nor the
+  // per-source snapshot. The fake cannot run SQL, so this pins the predicate in
+  // the text of both statements.
+  it("reads no retired source's rows in the summaries or the per-source snapshot", async () => {
+    class RecordingDatabase extends FakeDatabase {
+      texts: string[] = [];
+      async queryObject(text: string, args: unknown[] = []): Promise<QueryResult> {
+        this.texts.push(text);
+        return super.queryObject(text, args);
+      }
+    }
+    const db = new RecordingDatabase();
+    await runParts(db, ["pokemon_sealed"], db.now, () => undefined);
+    const inserts = db.texts.filter((text) => /INSERT INTO pokemon_sealed_/.test(text));
+    expect(inserts).toHaveLength(2);
+    for (const text of inserts) {
+      expect(text).toContain("WHERE l.name NOT IN ('pricecharting')");
+    }
+  });
+});
+
 describe("handleRequest", () => {
   it("answers 400 to a body it cannot read, and starts nothing", async () => {
     const db = new FakeDatabase();
