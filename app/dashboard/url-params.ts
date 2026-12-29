@@ -72,6 +72,17 @@ export function formatRegionsParam(regions: readonly string[]): string | null {
  */
 export const BUYBACKS_SHOP_PARAM = "shop";
 
+/** The Suruga-ya shops view's open shop (`?view=surugaya-shops&shop=400515`), a shop code. */
+export const SURUGAYA_SHOP_PARAM = "shop";
+
+const SURUGAYA_SHOP_CODE = /^([0-9]{1,12}|online)$/;
+
+/** A Suruga-ya shop code: digits, or `online` for its own stock; anything else is null. */
+export function parseSurugayaShopParam(value: string | null | undefined): string | null {
+  const v = value?.trim() ?? "";
+  return SURUGAYA_SHOP_CODE.test(v) ? v : null;
+}
+
 /** The Arrivals view's time window leaf param: how far back the feed and the account counts look. */
 export const ARRIVALS_WINDOW_PARAM = "since";
 

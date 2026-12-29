@@ -34,6 +34,7 @@ const TwitterBuybacksView = dynamic(() => import("./TwitterBuybacksView"), { loa
 const MercariTab = dynamic(() => import("./MercariTab"), { loading: ViewLoading });
 const MtgMetaView = dynamic(() => import("./MtgMetaView"), { loading: ViewLoading });
 const JapanShopDealsView = dynamic(() => import("./JapanShopDealsView"), { loading: ViewLoading });
+const SurugayaShopsView = dynamic(() => import("./SurugayaShopsView"), { loading: ViewLoading });
 const UsJapanBuysView = dynamic(() => import("./UsJapanBuysView"), { loading: ViewLoading });
 
 function RoutedMatchReviewView() {
@@ -81,6 +82,8 @@ export const VIEWS: ViewDef[] = [
   { sentinel: -23, slug: "buybacks", group: "catalog.section", icon: HandCoins, sidebarKey: "buybacks.nav", titleKey: "buybacks.title", render: () => <TwitterBuybacksView key="twitter-buybacks" /> },
   { sentinel: -24, slug: "mtg-meta", group: "catalog.section", icon: Trophy, sidebarKey: "mtgMeta.nav", titleKey: "mtgMeta.title", render: () => <MtgMetaView key="mtg-meta" /> },
   { sentinel: -25, slug: "jp-shop-deals", group: "catalog.section", icon: JapaneseYen, sidebarKey: "jpDeals.nav", titleKey: "jpDeals.title", render: () => <JapanShopDealsView key="jp-shop-deals" /> },
+  // Suruga-ya's marketplace shops, to fill an order at one shop (backend #3642).
+  { sentinel: -29, slug: "surugaya-shops", group: "catalog.section", icon: ShoppingBasket, sidebarKey: "surugayaShops.nav", titleKey: "surugayaShops.title", render: () => <SurugayaShopsView key="surugaya-shops" /> },
   { sentinel: -26, slug: "us-jp-buys", group: "catalog.section", icon: Plane, sidebarKey: "usJpBuys.nav", titleKey: "usJpBuys.title", render: () => <UsJapanBuysView key="us-jp-buys" /> },
   { sentinel: -22, slug: "mercari", group: "catalog.section", icon: Store, sidebarKey: "mercari.nav", titleKey: "mercari.tabTitle", render: () => <MercariTab key="mercari" /> },
   // Lives with the curation surfaces: it governs what the image-curation

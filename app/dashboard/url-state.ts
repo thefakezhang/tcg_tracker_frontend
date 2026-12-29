@@ -12,6 +12,7 @@
 //   /dashboard?view=arrivals&since=7d    the Arrivals view, the last 7 days
 //   /dashboard?view=arrivals&region=akihabara,fukuoka the Arrivals view, those regions' posts
 //   /dashboard?view=buybacks&shop=pdg    the Buybacks view, one source's buylist
+//   /dashboard?view=surugaya-shops&shop=400515 the Suruga-ya shops view, one shop's copies
 //   /dashboard?view=mercari&lane=psa     the Mercari leads feed, PSA lane
 //   /dashboard?view=mercari&format=auction the Mercari leads feed, auctions
 //   /dashboard?trip=4&tab=sales          a trip and its tab
@@ -24,6 +25,8 @@ import {
   ARRIVALS_WINDOW_PARAM,
   type ArrivalWindow,
   BUYBACKS_SHOP_PARAM,
+  SURUGAYA_SHOP_PARAM,
+  parseSurugayaShopParam,
   MERCARI_FORMAT_PARAM,
   MERCARI_LANE_PARAM,
   MERCARI_SORT_PARAM,
@@ -48,6 +51,7 @@ const DEFAULT_GAME: Game = "pokemon";
 export const ARRIVALS_VIEW_SLUG = "arrivals";
 export const BUYBACKS_VIEW_SLUG = "buybacks";
 export const MERCARI_VIEW_SLUG = "mercari";
+export const SURUGAYA_SHOPS_VIEW_SLUG = "surugaya-shops";
 
 export interface DashboardUrlState {
   game: Game;
@@ -56,7 +60,7 @@ export interface DashboardUrlState {
   activeBuylistId: number | null;
   /** Trip tab, only meaningful when activeTripId > 0. */
   tab: string | null;
-  /** The selected shop (a buyer_handle), only meaningful when the view is arrivals or buybacks. */
+  /** The selected shop (a buyer_handle; a Suruga-ya shop code), only meaningful when the view is arrivals, buybacks or surugaya-shops. */
   shop: string | null;
   /** Arrivals time window, only meaningful when the view is arrivals; the view keeps its default out of the URL. */
   since: ArrivalWindow | null;
@@ -84,13 +88,15 @@ export function parseDashboardSearch(search: string): DashboardUrlState {
     const arrivals = view === ARRIVALS_VIEW_SLUG;
     const buybacks = view === BUYBACKS_VIEW_SLUG;
     const mercari = view === MERCARI_VIEW_SLUG;
+    const surugaya = view === SURUGAYA_SHOPS_VIEW_SLUG;
     return {
       game,
       activeTripId: viewBySlug.get(view)!.sentinel,
       activeBuylistId: null,
       tab: null,
       shop: arrivals ? parseShopParam(p.get(ARRIVALS_SHOP_PARAM))
-        : buybacks ? parseShopParam(p.get(BUYBACKS_SHOP_PARAM)) : null,
+        : buybacks ? parseShopParam(p.get(BUYBACKS_SHOP_PARAM))
+        : surugaya ? parseSurugayaShopParam(p.get(SURUGAYA_SHOP_PARAM)) : null,
       since: arrivals ? parseWindowParam(p.get(ARRIVALS_WINDOW_PARAM)) : null,
       regions: arrivals ? parseRegionsParam(p.get(ARRIVALS_REGION_PARAM)) : [],
       lane: mercari ? parseMercariLaneParam(p.get(MERCARI_LANE_PARAM)) : null,
@@ -121,6 +127,7 @@ export function buildDashboardSearch(state: DashboardUrlState): string {
         if (regions) p.set(ARRIVALS_REGION_PARAM, regions);
       }
       if (view.slug === BUYBACKS_VIEW_SLUG && state.shop) p.set(BUYBACKS_SHOP_PARAM, state.shop);
+      if (view.slug === SURUGAYA_SHOPS_VIEW_SLUG && state.shop) p.set(SURUGAYA_SHOP_PARAM, state.shop);
       if (view.slug === MERCARI_VIEW_SLUG) {
         if (state.lane) p.set(MERCARI_LANE_PARAM, state.lane);
         if (state.format) p.set(MERCARI_FORMAT_PARAM, state.format);
