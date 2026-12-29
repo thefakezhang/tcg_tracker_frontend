@@ -264,6 +264,33 @@ describe("sealed part", () => {
   });
 });
 
+describe("card parts", () => {
+  // Every card summary row carries its slice's best US exit beside the lane
+  // it shows, so a tier whose best exit is Japanese still offers the held
+  // inventory its US sale (backend migration 000748). The fake cannot run SQL,
+  // so this pins the columns in the text of every summaries insert, both games,
+  // raw tiers and the graded slice alike.
+  it("writes the best US exit columns on every summaries insert", async () => {
+    class RecordingDatabase extends FakeDatabase {
+      texts: string[] = [];
+      async queryObject(text: string, args: unknown[] = []): Promise<QueryResult> {
+        this.texts.push(text);
+        return super.queryObject(text, args);
+      }
+    }
+    const db = new RecordingDatabase();
+    await runParts(db, ["pokemon", "mtg"], db.now, () => undefined);
+    const inserts = db.texts.filter((text) => /INSERT INTO (pokemon|mtg)_price_summaries/.test(text));
+    expect(inserts).toHaveLength(2 * (TIERS.length + 1));
+    for (const text of inserts) {
+      for (const column of ["us_exit_normalized", "us_exit_location", "us_exit_kind", "us_exit_evidence"]) {
+        expect(text).toContain(`${column} = EXCLUDED.${column}`);
+        expect(text.split(column).length - 1).toBe(4);
+      }
+    }
+  });
+});
+
 describe("handleRequest", () => {
   it("answers 400 to a body it cannot read, and starts nothing", async () => {
     const db = new FakeDatabase();

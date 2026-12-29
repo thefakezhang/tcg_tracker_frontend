@@ -462,6 +462,13 @@ const NET_EXIT = `CASE WHEN xf.platform IS NULL THEN x.normalized_price::numeric
 // (NULL entry and exit sets). Its SQL is this function's former query, moved
 // unchanged apart from the source filters, which are no-ops when NULL; the
 // parity check that proved it is in backend docs/source_lanes.md.
+//
+// The us_exit columns are the slice's best US (NA) exit whichever lane the
+// row shows (backend migration 000748, #3656). A row keeps one lane, so when a
+// Japanese exit leads it the best_buy columns are Japanese, and the held
+// inventory, which a US exit values, read that tier as having none. Both
+// games write them, and this build must be deployed after 000748 is applied,
+// or its insert names columns that do not exist yet.
 async function computeAndInsert(
   conn: Connection,
   game: CardGame,
@@ -489,7 +496,8 @@ async function computeAndInsert(
       best_buy_evidence, best_buy_last_sale_date, best_buy_qty_30d${saleCols},
       best_buy_p25, best_buy_p75,
       best_sell_price, best_sell_currency, best_sell_symbol, best_sell_location, best_sell_region, best_sell_normalized, best_sell_kind,
-      roi, net_roi, updated_at
+      roi, net_roi, updated_at,
+      us_exit_normalized, us_exit_location, us_exit_kind, us_exit_evidence
     )
     SELECT
       card_id, tier, psa_grade,
@@ -497,7 +505,8 @@ async function computeAndInsert(
       best_buy_evidence, best_buy_last_sale_date, best_buy_qty_30d${saleCols},
       best_buy_p25, best_buy_p75,
       best_sell_price, best_sell_currency, best_sell_symbol, best_sell_location, best_sell_region, best_sell_normalized, best_sell_kind,
-      roi, net_roi, now()
+      roi, net_roi, now(),
+      us_exit_normalized, us_exit_location, us_exit_kind, us_exit_evidence
     FROM public.compute_price_lanes($1::text, $2::boolean, $3::integer, NULL, NULL)
     ON CONFLICT (card_id, tier, psa_grade) DO UPDATE SET
       best_buy_price = EXCLUDED.best_buy_price,
@@ -521,7 +530,11 @@ async function computeAndInsert(
       best_sell_kind = EXCLUDED.best_sell_kind,
       roi = EXCLUDED.roi,
       net_roi = EXCLUDED.net_roi,
-      updated_at = EXCLUDED.updated_at;
+      updated_at = EXCLUDED.updated_at,
+      us_exit_normalized = EXCLUDED.us_exit_normalized,
+      us_exit_location = EXCLUDED.us_exit_location,
+      us_exit_kind = EXCLUDED.us_exit_kind,
+      us_exit_evidence = EXCLUDED.us_exit_evidence;
   `;
   const result = await conn.queryObject(query, [game, psaMode === "psa", tier]);
   return result.rowCount ?? 0;

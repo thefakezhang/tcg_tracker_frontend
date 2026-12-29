@@ -122,10 +122,30 @@ The refresh button in the card and sealed browsers posts `{"games": [<the game o
 The route checks the session, refuses a body the function would refuse, invokes the function with the same body, reads the stream to its end, and answers 200 with the `done` line when every part rebuilt, 409 when a part was already being rebuilt by another run, 500 when one failed, and 502 when the stream ended without a `done` line.
 A part that outlasts the route keeps running in the function and publishes when it commits.
 
+### Columns the card insert names
+
+`computeAndInsert` names every column it writes, in the `INSERT`, the `SELECT` from `compute_price_lanes` and the `ON CONFLICT` update.
+It never selects `*`, so a backend migration that adds a column to the function's output does not break a function already deployed; the new column stays NULL until a build that names it is deployed.
+The reverse is not true: a build naming a column the database does not have yet fails every card part.
+So a build that writes a new column is deployed only after the backend migration that adds it is applied.
+
+The columns added that way so far:
+
+| columns | backend migration | what they hold |
+|---|---|---|
+| `best_buy_sale_count`, `best_buy_sale_window_days`, `best_buy_thin` | 000716 (#3270) | the sales behind the exit; Pokemon only |
+| `us_exit_normalized`, `us_exit_location`, `us_exit_kind`, `us_exit_evidence` | 000748 (#3656) | the slice's best US (NA) exit, whichever lane the row shows; both games |
+
+The `us_exit_*` columns exist because a row keeps one lane.
+When a Japanese exit leads a tier, the `best_buy_*` columns are Japanese, and the held inventory (`inventory_theoretical_roi_v`), which values a line at a US exit, read that tier as having none and fell back to another tier's.
+They read the same ranked exits the lane does, so when the lane's exit is already American they equal `best_buy_*`.
+The Card Browser does not show them; the backend's `docs/theoretical_roi.md` describes how the inventory view reads them.
+
 ### Deploying
 
 `scripts/deploy-edge-function.sh aggregate-prices`, from a tree at merged `origin/main`.
 The script refuses unless every file in `supabase/functions/aggregate-prices/` is byte-identical to `origin/main` and the directory holds no other file, because the function is split across modules and the CLI uploads what the entrypoint imports.
+A build that names a new column waits for its backend migration (see above).
 
 ## Tests
 
