@@ -53,6 +53,7 @@ const SCHEMA_ERROR_CODES = new Set([
   "42P01", // undefined_table
   "42883", // undefined_function, e.g. a renamed RPC
   "PGRST200", // embed: no relationship found between the relations
+  "PGRST202", // RPC: no function by that name and arguments in the schema cache (what PostgREST answers for a missing function)
   "PGRST204", // column not found in the schema cache
 ]);
 

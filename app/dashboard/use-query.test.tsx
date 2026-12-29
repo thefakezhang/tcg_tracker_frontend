@@ -126,6 +126,22 @@ describe("QueryError", () => {
     expect(retry).not.toHaveBeenCalled();
   });
 
+  // PostgREST answers a call to a function it does not know with PGRST202,
+  // never 42883, so an RPC a migration has not created yet is a schema gap.
+  it("treats a missing function as a schema failure", () => {
+    render(
+      <LanguageProvider>
+        <QueryError
+          error={{ status: 404, code: "PGRST202", message: "Could not find the function public.gone_rpc(p_x) in the schema cache" }}
+          onRetry={vi.fn()}
+        />
+      </LanguageProvider>,
+    );
+
+    expect(screen.getByRole("alert").textContent).toContain("public.gone_rpc");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
   it("treats a missing relation as a schema failure too", () => {
     render(
       <LanguageProvider>

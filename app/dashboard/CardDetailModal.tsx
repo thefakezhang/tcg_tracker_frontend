@@ -68,6 +68,7 @@ import {
 import { belowBandPercent, CompSpreadBar, toCompSpread } from "./CompSpreadBar";
 import { useLanguage } from "./LanguageContext";
 import { TcgplayerSales } from "./TcgplayerSales";
+import { SurugayaCardShops } from "./SurugayaCardShops";
 import { isoDaysBefore, SALES_WINDOW_DAYS, type TcgSaleRow } from "./tcgplayer-sales";
 import type { Game } from "./GameContext";
 import { FreshnessChip } from "./FreshnessChip";
@@ -924,6 +925,7 @@ export default function CardDetailModal({
                 t={t}
               />
               {activeGame === "pokemon" && <TcgplayerSales rows={tcgSales} />}
+              {activeGame === "pokemon" && card && <SurugayaCardShops cardId={Number(card.card.card_id)} />}
             </TabsContent>
             {activeGame !== "mtg" && (
               <TabsContent value="psa">
