@@ -4,18 +4,28 @@
 
 The Card Browser does not price cards from `market_listings` on every read.
 It reads precomputed summary tables, and the `aggregate-prices` edge function rebuilds them from `market_listings`.
-The function rebuilds three **parts**, and a part is the unit everything below is about:
+The function rebuilds four **parts**, and a part is the unit everything below is about:
 
-| part | tables it rebuilds |
+| part | rows it rebuilds |
 |---|---|
-| `pokemon` | `pokemon_price_summaries`, `pokemon_summary_by_source` |
-| `mtg` | `mtg_price_summaries`, `mtg_summary_by_source` |
-| `pokemon_sealed` | `pokemon_sealed_price_summaries`, `pokemon_sealed_summary_by_source` |
+| `pokemon` | all of `pokemon_price_summaries` and `pokemon_summary_by_source` |
+| `mtg_nm` | the Near Mint rows (`tier = 1`) of `mtg_price_summaries` and `mtg_summary_by_source` |
+| `mtg_other` | every other row of those two tables: the played tiers and the graded slice (`tier <> 1`) |
+| `pokemon_sealed` | all of `pokemon_sealed_price_summaries` and `pokemon_sealed_summary_by_source` |
 
-A card part is every condition tier and then the graded (PSA) slice, each written to the summaries (the lane chosen by the backend's `compute_price_lanes`) and to the per-source snapshot.
+A card part is its condition tiers and then, if it owns it, the graded (PSA) slice, written at tier -1; each is written to the summaries (the lane chosen by the backend's `compute_price_lanes`) and to the per-source snapshot.
+`CARD_SLICES` in `aggregate.ts` says which rows each card part owns.
 The sealed part prices its lanes with its own SQL (`computeAndInsertSealed`).
 It reads no row from a retired source (`SEALED_RETIRED_SOURCES`, today only PriceCharting, retired 2026-12-28 because 130point covers eBay better), neither in the lanes nor in the per-source snapshot, so a product whose only listings are PriceCharting's has no summary row; the card lanes have left it out since backend 000678.
 What a lane is, and why each rule exists, is described in AGENTS.md under Data Fetching.
+
+### Why Magic is two parts
+
+Rebuilt whole, Magic was the one part that ran close to the function's wall-clock limit, and a run stopped there rolls back and keeps the previous rows, so the Card Browser showed prices one rebuild older than they should have been.
+Its Near Mint tier is the largest slice, and the played tiers and the graded slice together are about as large, so splitting there gives two parts of similar size, each on a worker of its own with the whole limit to itself.
+A lane is computed per tier and per graded slice, so no lane reads across the split and the rows are the same as a whole rebuild writes.
+Each Magic part deletes exactly the rows it then writes (`tier = 1`, and `tier <> 1`; `tier` is in both tables' primary keys, so it is never NULL), so between them they cover every row and neither touches the other's.
+A failure in one leaves the other's rows published.
 
 ## Architecture
 
@@ -34,13 +44,14 @@ What a lane is, and why each rule exists, is described in AGENTS.md under Data F
 The body names the parts to rebuild:
 
 ```json
-{"games": ["mtg"]}
+{"games": ["mtg_nm"]}
 ```
 
 An empty body and `{}` mean every part, which is what a caller written before the parts existed sends.
-Parts always run in the order `pokemon`, `mtg`, `pokemon_sealed`, whatever order the body names them in, and each runs once.
+`"mtg"` names both Magic parts (`PART_GROUPS` in `protocol.ts`), so a caller written before Magic was split keeps rebuilding all of it; both parts then run in that one request, one after the other.
+Parts always run in the order `pokemon`, `mtg_nm`, `mtg_other`, `pokemon_sealed`, whatever order the body names them in, and each runs once.
 Anything else is refused with 400 before any work starts: a misspelt key, an unknown part, an empty list.
-A typo is never read as "everything", because a request meant for one part that silently rebuilt all three would run for minutes.
+A typo is never read as "everything", because a request meant for one part that silently rebuilt them all would run for minutes.
 
 ### One part, one transaction
 
@@ -49,8 +60,8 @@ BEGIN
 SET LOCAL statement_timeout = '5min'
 SET LOCAL client_connection_check_interval = '10s'
 SELECT pg_try_advisory_xact_lock(...)        -- busy: ROLLBACK, report "busy"
-DELETE FROM <summaries>; DELETE FROM <by-source>
-INSERT ... tier 1, by-source tier 1, ..., PSA, by-source PSA
+DELETE FROM <summaries> [WHERE <its tiers>]; DELETE FROM <by-source> [WHERE <its tiers>]
+INSERT ... tier 1, by-source tier 1, ..., PSA, by-source PSA   -- the part's own tiers only
 COMMIT                                       -- any error: ROLLBACK, report "failed"
 ```
 
@@ -79,6 +90,7 @@ The Pokemon summaries' statement trigger (the English-counterpart cohort) fires 
 A transaction-scoped advisory lock per part makes the second request skip that part and report `busy` rather than wait.
 The run holding the lock publishes rows at least as fresh, and waiting would spend the second request's time on nothing.
 The lock is released by `COMMIT`, by `ROLLBACK`, and by the server's own rollback when a connection drops.
+The two Magic parts take different locks and may run at the same time, because they delete and write disjoint rows.
 
 **Two settings.**
 `statement_timeout` is raised for the part because Supabase's platform default for this role is two minutes, and the largest Magic statements can run past it; a statement cancelled there used to fail the whole run.
@@ -89,11 +101,11 @@ The lock is released by `COMMIT`, by `ROLLBACK`, and by the server's own rollbac
 The function answers at once with `Content-Type: application/x-ndjson` and writes one JSON line per event as the work happens:
 
 ```
-{"event":"start","parts":["mtg"]}
-{"event":"step","part":"mtg","step":"delete summaries","rows":...,"seconds":...}
-{"event":"step","part":"mtg","step":"summaries tier 1","rows":...,"seconds":...}
+{"event":"start","parts":["mtg_nm"]}
+{"event":"step","part":"mtg_nm","step":"delete summaries","rows":...,"seconds":...}
+{"event":"step","part":"mtg_nm","step":"summaries tier 1","rows":...,"seconds":...}
 ...
-{"event":"part","part":"mtg","status":"ok","seconds":...,"rows":{"summaries":...,"by_source":...}}
+{"event":"part","part":"mtg_nm","status":"ok","seconds":...,"rows":{"summaries":...,"by_source":...}}
 {"event":"done","success":true,"seconds":...,"parts":[...]}
 ```
 
@@ -113,14 +125,20 @@ If the wall-clock limit stops the worker mid-part, that part rolls back and keep
 ### Scheduling
 
 pg_cron calls the function through `net.http_post`.
-The jobs live in the backend repository (`internal/db/seed/0044_aggregate_prices_per_part.sql`): one job per part at each rebuild time, the longest part first on a worker of its own and the others after its worker has certainly ended, each with a guard that re-sends its part if that part's rows did not land.
-The jobs ask for one part each because the wall-clock limit is per worker: three parts in one request share one limit.
+The jobs live in the backend repository (`internal/db/seed/0044_aggregate_prices_per_part.sql`): one job per part at each rebuild time, each part starting after the previous one's worker has certainly ended, each with a guard that re-sends its part if that part's rows did not land.
+The jobs ask for one part each because the wall-clock limit is per worker: parts in one request share one limit.
+A Magic part's guard reads only its own rows (`tier = 1`, or `tier <> 1`), since the two parts land at different times.
 
 ### The Card Browser's refresh
 
 The refresh button in the card and sealed browsers posts `{"games": [<the game on screen>]}` to `/api/aggregate-prices`.
-The route checks the session, refuses a body the function would refuse, invokes the function with the same body, reads the stream to its end, and answers 200 with the `done` line when every part rebuilt, 409 when a part was already being rebuilt by another run, 500 when one failed, and 502 when the stream ended without a `done` line.
+The route checks the session, refuses a body the function would refuse, invokes the function with the names the body gave, reads the stream to its end, and answers 200 with the `done` line when every part rebuilt, 409 when a part was already being rebuilt by another run, 500 when one failed, and 502 when the stream ended without a `done` line.
 A part that outlasts the route keeps running in the function and publishes when it commits.
+
+It forwards the names, not the parts they expand to, and `{}` for a body that named none.
+The route deploys when it merges and the function only when someone deploys it, so for a while the function can be older than the route's `protocol.ts`; a name such as `"mtg"` is read the same by both.
+On the Magic browser the button sends `"mtg"`, so both Magic parts run in its one request and share one worker's limit, as all of Magic did before the split.
+The split protects the scheduled rebuilds, which keep the Card Browser current; the button is the rarer path.
 
 ### Columns the card insert names
 
@@ -147,11 +165,15 @@ The Card Browser does not show them; the backend's `docs/theoretical_roi.md` des
 The script refuses unless every file in `supabase/functions/aggregate-prices/` is byte-identical to `origin/main` and the directory holds no other file, because the function is split across modules and the CLI uploads what the entrypoint imports.
 A build that names a new column waits for its backend migration (see above).
 
+A change to the part names is deployed before the jobs that use them.
+The Magic split went out in this order: this function first, which still reads `"mtg"`, so the jobs then scheduled kept working; then the backend seed that schedules `mtg_nm` and `mtg_other` as jobs of their own.
+Applied the other way round, every Magic job would be refused with 400 until the function caught up.
+
 ## Tests
 
-- `supabase/functions/aggregate-prices/protocol.test.ts`: the body parsing (defaults, ordering, every refusal) and reading the outcome from a stream.
-- `supabase/functions/aggregate-prices/aggregate.test.ts`: against a fake database that keeps transactions honest, the exact statement order of each part, rows and seconds per step and part, a failure rolling back only its own part, a lost connection, a `busy` part, the streamed response, and the work finishing after the caller stops reading.
-- `app/api/aggregate-prices/route.test.ts`: the session check, the body forwarded, and the status for each outcome.
+- `supabase/functions/aggregate-prices/protocol.test.ts`: the body parsing (defaults, ordering, `"mtg"` as both Magic parts, every refusal) and reading the outcome from a stream.
+- `supabase/functions/aggregate-prices/aggregate.test.ts`: against a fake database that keeps transactions honest and remembers each row's tier, the exact statement order of each part, each Magic part replacing only its own rows, rows and seconds per step and part, a failure rolling back only its own part, a lost connection, a `busy` part, the streamed response, and the work finishing after the caller stops reading.
+- `app/api/aggregate-prices/route.test.ts`: the session check, the names forwarded as given, and the status for each outcome.
 - `lib/edge-functions-names.test.ts`: every module of every function resolves its names, and the URL-free modules type-check under `strict`.
 
 ## Goals
@@ -159,12 +181,14 @@ A build that names a new column waits for its backend migration (see above).
 - A rebuild that is cut off or fails never empties a table the Card Browser reads.
 - Readers are never blocked by a rebuild.
 - A caller can rebuild one part, and learn how many rows and how many seconds each part and each step took.
-- Requests written before the parts existed keep working unchanged.
+- Requests written before the parts existed, and those written before Magic was split, keep working unchanged.
+- Every part rebuilds well inside the wall-clock limit on a worker of its own.
 
 ## Non-goals
 
 - Changing any lane rule; the SQL that chooses lanes is unchanged.
 - Incremental rebuilds that diff against the previous rows.
+- Splitting Pokemon or sealed; both are far from the limit.
 - Running the rebuild without the edge function's limits.
   The function only issues SQL, so a database function that pg_cron calls directly would have no request idle timeout and no wall-clock limit, and pg_cron would record the real outcome.
-  That is the next step if a part outgrows the wall-clock limit; it is a backend change and not part of this one.
+  That is the next step if a part outgrows the wall-clock limit again (Magic's Near Mint tier, a single tier, cannot be split further this way); it is a backend change and not part of this one.

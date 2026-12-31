@@ -3,25 +3,49 @@
 // back. It has no imports and no Deno globals, so the edge function, the
 // Next.js route that proxies it, and the tests all share this one copy.
 
-// A part is the unit a request names and the unit that is rebuilt atomically:
-// one game's summaries and per-source snapshot, or the sealed products'.
-// This is also the order a request runs them in, whatever order it names them.
-export const PARTS = ["pokemon", "mtg", "pokemon_sealed"] as const;
+// A part is the unit that is rebuilt atomically: one game's summaries and
+// per-source snapshot, or one slice of them, or the sealed products'. Magic is
+// two parts, its Near Mint tier and everything else, because rebuilt whole it
+// ran close to the function's wall-clock limit (docs/aggregate_prices.md, "Why
+// Magic is two parts"). This is also the order a request runs them in, whatever
+// order it names them.
+export const PARTS = ["pokemon", "mtg_nm", "mtg_other", "pokemon_sealed"] as const;
 export type Part = (typeof PARTS)[number];
 
+// A name that stands for several parts. "mtg" is both Magic parts, so a caller
+// written before the split (the Card Browser's refresh sends the game on
+// screen, and the cron jobs before the split sent {"games": ["mtg"]}) keeps
+// rebuilding all of Magic. Both parts then run in that one request, one after
+// the other, as Magic did before the split.
+export const PART_GROUPS = { mtg: ["mtg_nm", "mtg_other"] } as const satisfies Record<string, readonly Part[]>;
+export type PartGroup = keyof typeof PART_GROUPS;
+
+// Every name a request may use, in the order a request's names are kept.
+export type RequestName = Part | PartGroup;
+export const REQUEST_NAMES: readonly RequestName[] = ["pokemon", "mtg", "mtg_nm", "mtg_other", "pokemon_sealed"];
+
+function partsOf(name: RequestName): readonly Part[] {
+  return name in PART_GROUPS ? PART_GROUPS[name as PartGroup] : [name as Part];
+}
+
+// parts is what to rebuild. requested is the names the body gave, checked and
+// each kept once, or null when it named none and so asked for every part: a
+// proxy forwards requested rather than parts, so a deployed function that
+// predates a part name still reads what the proxy sends it.
 export type ParsedRequest =
-  | { ok: true; parts: Part[] }
+  | { ok: true; parts: Part[]; requested: RequestName[] | null }
   | { ok: false; error: string };
 
-const BODY_SHAPE = `the body is {} for every part, or {"games": [...]} naming any of ${PARTS.join(", ")}`;
+const BODY_SHAPE = `the body is {} for every part, or {"games": [...]} naming any of ${REQUEST_NAMES.join(", ")}`;
 
 // An empty body and {} mean every part, which is what the cron jobs scheduled
 // before the per-part split send. Anything else must name its parts exactly:
 // a misspelt key or part is refused rather than read as "everything", because
-// a request meant for one part that silently rebuilt all three would run for
+// a request meant for one part that silently rebuilt them all would run for
 // minutes against the function's time limit.
 export function parseRequestBody(text: string): ParsedRequest {
-  if (text.trim() === "") return { ok: true, parts: [...PARTS] };
+  const everyPart: ParsedRequest = { ok: true, parts: [...PARTS], requested: null };
+  if (text.trim() === "") return everyPart;
   let body: unknown;
   try {
     body = JSON.parse(text);
@@ -35,17 +59,19 @@ export function parseRequestBody(text: string): ParsedRequest {
   if (unknownKeys.length > 0) {
     return { ok: false, error: `unknown field ${JSON.stringify(unknownKeys[0])}; ${BODY_SHAPE}` };
   }
-  if (!("games" in body)) return { ok: true, parts: [...PARTS] };
+  if (!("games" in body)) return everyPart;
   const games = (body as { games: unknown }).games;
   if (!Array.isArray(games) || games.length === 0) {
     return { ok: false, error: `"games" must be a non-empty array; ${BODY_SHAPE}` };
   }
   for (const game of games) {
-    if (typeof game !== "string" || !(PARTS as readonly string[]).includes(game)) {
+    if (typeof game !== "string" || !(REQUEST_NAMES as readonly string[]).includes(game)) {
       return { ok: false, error: `unknown game ${JSON.stringify(game)}; ${BODY_SHAPE}` };
     }
   }
-  return { ok: true, parts: PARTS.filter((part) => games.includes(part)) };
+  const requested = REQUEST_NAMES.filter((name) => games.includes(name));
+  const named = new Set(requested.flatMap(partsOf));
+  return { ok: true, parts: PARTS.filter((part) => named.has(part)), requested };
 }
 
 // What a part ended as. "busy" means another request was already rebuilding

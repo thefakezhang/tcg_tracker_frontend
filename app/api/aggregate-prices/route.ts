@@ -12,6 +12,11 @@ import {
 // and seconds when every part rebuilt, 409 when one was already being rebuilt
 // by another run, 500 when one failed. If this route stops waiting first, the
 // function carries on and the part publishes when it commits.
+//
+// It forwards the names the caller gave, not the parts they expand to. This
+// route deploys when it merges and the function deploys by hand, so for a while
+// the deployed function can be older than this file's protocol: forwarding
+// "mtg" as "mtg", and nothing at all for every part, is what both read alike.
 export async function POST(request: Request) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
@@ -25,7 +30,7 @@ export async function POST(request: Request) {
   }
 
   const { data, error } = await supabase.functions.invoke("aggregate-prices", {
-    body: { games: parsed.parts },
+    body: parsed.requested ? { games: parsed.requested } : {},
   });
   if (error) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });

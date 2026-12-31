@@ -52,15 +52,24 @@ describe("aggregate-prices refresh route", () => {
     expect(mocks.invoke).not.toHaveBeenCalled();
   });
 
-  it("asks the function for the named parts, and for every part when the body is empty", async () => {
+  // The route deploys on merge and the function by hand, so the route forwards
+  // the names it was given rather than the parts they expand to: a function
+  // older than the Magic split reads "mtg" and {} as it always did.
+  it("forwards the names it was given, not the parts they expand to, and {} for every part", async () => {
     const ok: RebuildOutcome = { event: "done", success: true, seconds: 1, parts: [] };
     mocks.invoke.mockResolvedValue({ data: stream(ok), error: null });
 
     await POST(post('{"games": ["pokemon_sealed"]}'));
+    await POST(post('{"games": ["mtg"]}'));
+    await POST(post('{"games": ["mtg_other", "mtg_nm", "mtg_other"]}'));
     await POST(post());
+    await POST(post("{}"));
     expect(mocks.invoke.mock.calls).toEqual([
       ["aggregate-prices", { body: { games: ["pokemon_sealed"] } }],
-      ["aggregate-prices", { body: { games: ["pokemon", "mtg", "pokemon_sealed"] } }],
+      ["aggregate-prices", { body: { games: ["mtg"] } }],
+      ["aggregate-prices", { body: { games: ["mtg_nm", "mtg_other"] } }],
+      ["aggregate-prices", { body: {} }],
+      ["aggregate-prices", { body: {} }],
     ]);
   });
 
@@ -69,7 +78,10 @@ describe("aggregate-prices refresh route", () => {
       event: "done",
       success: true,
       seconds: 4,
-      parts: [{ part: "mtg", status: "ok", seconds: 4, rows: { summaries: 3, by_source: 5 } }],
+      parts: [
+        { part: "mtg_nm", status: "ok", seconds: 3, rows: { summaries: 1, by_source: 2 } },
+        { part: "mtg_other", status: "ok", seconds: 1, rows: { summaries: 2, by_source: 3 } },
+      ],
     };
     mocks.invoke.mockResolvedValue({ data: stream(ok), error: null });
 
@@ -85,14 +97,14 @@ describe("aggregate-prices refresh route", () => {
       seconds: 2,
       parts: [
         { part: "pokemon", status: "busy", seconds: 0 },
-        { part: "mtg", status: "failed", seconds: 2, error: "PostgresError: boom" },
+        { part: "mtg_other", status: "failed", seconds: 2, error: "PostgresError: boom" },
       ],
     };
     mocks.invoke.mockResolvedValue({ data: stream(failed), error: null });
     const failure = await POST(post('{"games": ["pokemon", "mtg"]}'));
     expect(failure.status).toBe(500);
     expect((await failure.json()).error).toBe(
-      "pokemon: already being rebuilt by another run; mtg: PostgresError: boom",
+      "pokemon: already being rebuilt by another run; mtg_other: PostgresError: boom",
     );
 
     const busy: RebuildOutcome = { ...failed, parts: [failed.parts[0]] };
@@ -102,7 +114,7 @@ describe("aggregate-prices refresh route", () => {
   });
 
   it("says the rebuild may still be running when the stream ends without a final line", async () => {
-    mocks.invoke.mockResolvedValue({ data: JSON.stringify({ event: "start", parts: ["mtg"] }) + "\n", error: null });
+    mocks.invoke.mockResolvedValue({ data: JSON.stringify({ event: "start", parts: ["mtg_nm", "mtg_other"] }) + "\n", error: null });
     const response = await POST(post('{"games": ["mtg"]}'));
     expect(response.status).toBe(502);
     expect((await response.json()).error).toMatch(/may still be running/);

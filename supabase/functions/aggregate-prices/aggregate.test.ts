@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { handleRequest, runParts, type Connection, type QueryResult, type Runtime } from "./aggregate";
-import { readRebuildOutcome, type Part, type RebuildEvent } from "./protocol";
+import { PARTS, readRebuildOutcome, type Part, type RebuildEvent } from "./protocol";
 
 const TABLES = [
   "pokemon_price_summaries",
@@ -10,16 +10,45 @@ const TABLES = [
   "pokemon_sealed_price_summaries",
   "pokemon_sealed_summary_by_source",
 ];
+const CARD_TABLES = TABLES.filter((table) => !table.startsWith("pokemon_sealed_"));
 const TIERS = [1, 2, 3, 4, 5];
+const GRADED_TIER = -1;
 const ROWS_PER_INSERT = 2;
 const MS_PER_INSERT = 1500;
 
+// A row keeps the tier it was written at and the statement that wrote it, or
+// "previous run" for a row that was there before the test.
+interface Row {
+  tier: number | null;
+  from: string;
+}
+const PREVIOUS = "previous run";
+
+// What a table holds before a run: for a card game one row per tier and one
+// graded, so that a part which must leave another part's rows alone can be
+// seen to; for sealed products one row, since they have no tiers.
+function previousRows(table: string): Row[] {
+  if (!CARD_TABLES.includes(table)) return [{ tier: null, from: PREVIOUS }];
+  return [...TIERS, GRADED_TIER].map((tier) => ({ tier, from: PREVIOUS }));
+}
+
+// The tier an INSERT writes its rows at, read from its arguments the way the
+// real statements use them: a summaries insert takes (game, graded, tier) and a
+// card per-source insert takes the tier list, with null meaning graded.
+function insertedTier(table: string, args: unknown[]): number | null {
+  if (!CARD_TABLES.includes(table)) return null;
+  if (table.endsWith("_price_summaries")) return args[1] ? GRADED_TIER : (args[2] as number);
+  const tiers = args[0] as number[] | null;
+  return tiers ? tiers[0] : GRADED_TIER;
+}
+
 // A database that keeps transactions honest: statements inside BEGIN work on a
 // copy of the tables, COMMIT publishes the copy and ROLLBACK discards it. Each
-// INSERT adds two rows labelled with its table, and moves the clock 1.5 s.
+// INSERT adds two rows at its tier, and moves the clock 1.5 s. A DELETE with a
+// WHERE on the tier removes only those rows.
 class FakeDatabase implements Connection {
-  committed = new Map<string, string[]>(TABLES.map((table) => [table, ["previous run"]]));
-  private working: Map<string, string[]> | null = null;
+  committed = new Map<string, Row[]>(TABLES.map((table) => [table, previousRows(table)]));
+  private working: Map<string, Row[]> | null = null;
   statements: string[] = [];
   clockMs = 0;
   lockedParts = new Set<string>();
@@ -28,8 +57,23 @@ class FakeDatabase implements Connection {
 
   readonly now = () => this.clockMs;
 
-  rows(table: string): string[] {
+  table(table: string): Row[] {
     return this.committed.get(table) ?? [];
+  }
+
+  // The statements that wrote a table's committed rows.
+  rows(table: string): string[] {
+    return this.table(table).map((row) => row.from);
+  }
+
+  // The tiers at which a table still holds the rows it had before the test.
+  previousTiers(table: string): (number | null)[] {
+    return this.table(table).filter((row) => row.from === PREVIOUS).map((row) => row.tier);
+  }
+
+  // The tiers this test's run wrote rows at, each once.
+  writtenTiers(table: string): (number | null)[] {
+    return [...new Set(this.table(table).filter((row) => row.from !== PREVIOUS).map((row) => row.tier))];
   }
 
   async queryObject(text: string, args: unknown[] = []): Promise<QueryResult> {
@@ -58,14 +102,17 @@ class FakeDatabase implements Connection {
     const tables = this.working ?? this.committed;
     const [verb, table] = statement.split(" ");
     if (verb === "DELETE") {
-      const deleted = tables.get(table)?.length ?? 0;
-      tables.set(table, []);
-      return { rows: [], rowCount: deleted };
+      const rows = tables.get(table) ?? [];
+      const where = /WHERE tier (=|<>) (-?\d+)$/.exec(statement);
+      const matches = (row: Row) =>
+        !where || (where[1] === "=" ? row.tier === Number(where[2]) : row.tier !== Number(where[2]));
+      tables.set(table, rows.filter((row) => !matches(row)));
+      return { rows: [], rowCount: rows.filter(matches).length };
     }
     if (verb === "INSERT") {
       this.clockMs += MS_PER_INSERT;
       const rows = tables.get(table) ?? [];
-      for (let i = 0; i < ROWS_PER_INSERT; i++) rows.push(statement);
+      for (let i = 0; i < ROWS_PER_INSERT; i++) rows.push({ tier: insertedTier(table, args), from: statement });
       tables.set(table, rows);
       return { rows: [], rowCount: ROWS_PER_INSERT };
     }
@@ -80,31 +127,43 @@ function label(text: string, args: unknown[]): string {
   if (sql.startsWith("SET LOCAL")) return sql;
   if (sql.includes("pg_try_advisory_xact_lock")) return `lock ${String(args[1])}`;
   if (sql.startsWith("SELECT DISTINCT tier FROM conditions")) return "tiers";
-  const deleted = /^DELETE FROM (\w+)$/.exec(sql);
-  if (deleted) return `DELETE ${deleted[1]}`;
+  const deleted = /^DELETE FROM (\w+)( WHERE .+)?$/.exec(sql);
+  if (deleted) return `DELETE ${deleted[1]}${deleted[2] ?? ""}`;
   const inserted = /INSERT INTO (\w+)/.exec(sql);
   if (inserted) return `INSERT ${inserted[1]} ${JSON.stringify(args)}`;
   return sql.slice(0, 80);
 }
 
-// The statements one card game's rebuild should send, in order.
-function cardGamePlan(game: "pokemon" | "mtg"): string[] {
+type CardPart = Exclude<Part, "pokemon_sealed">;
+
+// What each card part owns: its game, its DELETE's WHERE, its tiers, and
+// whether it writes the graded slice.
+const CARD_PART_SLICES: Record<CardPart, { game: string; where: string; tiers: number[]; graded: boolean }> = {
+  pokemon: { game: "pokemon", where: "", tiers: TIERS, graded: true },
+  mtg_nm: { game: "mtg", where: " WHERE tier = 1", tiers: [1], graded: false },
+  mtg_other: { game: "mtg", where: " WHERE tier <> 1", tiers: [2, 3, 4, 5], graded: true },
+};
+
+// The statements one card part's rebuild should send, in order.
+function cardPartPlan(part: CardPart): string[] {
+  const { game, where, tiers, graded } = CARD_PART_SLICES[part];
   const summaries = `${game}_price_summaries`;
   const bySource = `${game}_summary_by_source`;
   return [
     "BEGIN",
     "SET LOCAL statement_timeout = '5min'",
     "SET LOCAL client_connection_check_interval = '10s'",
-    `lock ${game}`,
+    `lock ${part}`,
     "tiers",
-    `DELETE ${summaries}`,
-    `DELETE ${bySource}`,
-    ...TIERS.flatMap((tier) => [
+    `DELETE ${summaries}${where}`,
+    `DELETE ${bySource}${where}`,
+    ...tiers.flatMap((tier) => [
       `INSERT ${summaries} ${JSON.stringify([game, false, tier])}`,
       `INSERT ${bySource} ${JSON.stringify([[tier]])}`,
     ]),
-    `INSERT ${summaries} ${JSON.stringify([game, true, null])}`,
-    `INSERT ${bySource} ${JSON.stringify([null])}`,
+    ...(graded
+      ? [`INSERT ${summaries} ${JSON.stringify([game, true, null])}`, `INSERT ${bySource} ${JSON.stringify([null])}`]
+      : []),
     "COMMIT",
   ];
 }
@@ -121,33 +180,67 @@ const SEALED_PLAN = [
   "COMMIT",
 ];
 
-const ALL_PARTS: Part[] = ["pokemon", "mtg", "pokemon_sealed"];
+const ALL_PARTS: Part[] = [...PARTS];
+const MAGIC_TABLES = ["mtg_price_summaries", "mtg_summary_by_source"];
 
 describe("runParts", () => {
-  it("rebuilds each part in its own transaction: lock, delete, then every tier and the graded slice", async () => {
+  it("rebuilds each part in its own transaction: lock, delete its rows, then its tiers and the graded slice", async () => {
     const db = new FakeDatabase();
     await runParts(db, ALL_PARTS, db.now, () => undefined);
-    expect(db.statements).toEqual([...cardGamePlan("pokemon"), ...cardGamePlan("mtg"), ...SEALED_PLAN]);
+    expect(db.statements).toEqual([
+      ...cardPartPlan("pokemon"),
+      ...cardPartPlan("mtg_nm"),
+      ...cardPartPlan("mtg_other"),
+      ...SEALED_PLAN,
+    ]);
   });
 
   it("replaces the previous rows and reports rows and seconds per part and per step", async () => {
     const db = new FakeDatabase();
     const events: RebuildEvent[] = [];
-    const results = await runParts(db, ["mtg"], db.now, (event) => events.push(event));
+    const results = await runParts(db, ["mtg_nm", "mtg_other"], db.now, (event) => events.push(event));
 
-    // Five tiers and the graded slice, each written to both tables.
+    // Near Mint is one tier; the rest is four tiers and the graded slice. Each
+    // is written to both tables.
     expect(results).toEqual([
-      { part: "mtg", status: "ok", seconds: 18, rows: { summaries: 12, by_source: 12 } },
+      { part: "mtg_nm", status: "ok", seconds: 3, rows: { summaries: 2, by_source: 2 } },
+      { part: "mtg_other", status: "ok", seconds: 15, rows: { summaries: 10, by_source: 10 } },
     ]);
-    expect(db.rows("mtg_price_summaries")).not.toContain("previous run");
-    expect(db.rows("mtg_price_summaries")).toHaveLength(12);
-    expect(db.rows("pokemon_price_summaries")).toEqual(["previous run"]);
+    for (const table of MAGIC_TABLES) {
+      expect(db.previousTiers(table)).toEqual([]);
+      expect(db.rows(table)).toHaveLength(12);
+    }
+    expect(db.table("pokemon_price_summaries")).toEqual(previousRows("pokemon_price_summaries"));
 
     const steps = events.filter((event) => event.event === "step");
-    expect(steps[0]).toEqual({ event: "step", part: "mtg", step: "delete summaries", rows: 1, seconds: 0 });
-    expect(steps).toContainEqual({ event: "step", part: "mtg", step: "summaries tier 1", rows: 2, seconds: 1.5 });
-    expect(steps).toContainEqual({ event: "step", part: "mtg", step: "by-source psa", rows: 2, seconds: 1.5 });
-    expect(events.at(-1)).toEqual({ event: "part", ...results[0] });
+    expect(steps[0]).toEqual({ event: "step", part: "mtg_nm", step: "delete summaries", rows: 1, seconds: 0 });
+    expect(steps).toContainEqual({ event: "step", part: "mtg_other", step: "delete summaries", rows: 5, seconds: 0 });
+    expect(steps).toContainEqual({ event: "step", part: "mtg_nm", step: "summaries tier 1", rows: 2, seconds: 1.5 });
+    expect(steps).toContainEqual({ event: "step", part: "mtg_other", step: "by-source psa", rows: 2, seconds: 1.5 });
+    expect(steps.some((event) => "step" in event && event.part === "mtg_nm" && event.step.endsWith("psa"))).toBe(false);
+    expect(events.at(-1)).toEqual({ event: "part", ...results[1] });
+  });
+
+  // The two Magic parts are scheduled apart and may overlap, so each must
+  // delete exactly the rows it writes: between them every row, and no row
+  // twice.
+  it("lets each Magic part replace only its own rows", async () => {
+    const nearMint = new FakeDatabase();
+    await runParts(nearMint, ["mtg_nm"], nearMint.now, () => undefined);
+    const rest = new FakeDatabase();
+    await runParts(rest, ["mtg_other"], rest.now, () => undefined);
+
+    for (const table of MAGIC_TABLES) {
+      expect(nearMint.previousTiers(table)).toEqual([2, 3, 4, 5, GRADED_TIER]);
+      expect(nearMint.writtenTiers(table)).toEqual([1]);
+      expect(rest.previousTiers(table)).toEqual([1]);
+      expect(rest.writtenTiers(table)).toEqual([2, 3, 4, 5, GRADED_TIER]);
+    }
+    for (const db of [nearMint, rest]) {
+      for (const table of TABLES.filter((name) => !MAGIC_TABLES.includes(name))) {
+        expect(db.table(table)).toEqual(previousRows(table));
+      }
+    }
   });
 
   it("rolls back only the part that failed: its previous rows stay, and the parts around it still publish", async () => {
@@ -157,18 +250,22 @@ describe("runParts", () => {
 
     expect(results.map((result) => [result.part, result.status])).toEqual([
       ["pokemon", "ok"],
-      ["mtg", "failed"],
+      ["mtg_nm", "ok"],
+      ["mtg_other", "failed"],
       ["pokemon_sealed", "ok"],
     ]);
-    expect(results[1].error).toMatch(/simulated failure at INSERT mtg_summary_by_source/);
-    expect(results[1].rows).toBeUndefined();
+    expect(results[2].error).toMatch(/simulated failure at INSERT mtg_summary_by_source/);
+    expect(results[2].rows).toBeUndefined();
 
-    // Magic keeps exactly what it had: the deletes and the tiers written before
-    // the failure were all inside the transaction that rolled back.
-    expect(db.rows("mtg_price_summaries")).toEqual(["previous run"]);
-    expect(db.rows("mtg_summary_by_source")).toEqual(["previous run"]);
+    // Near Mint published; the rest keeps exactly what it had, because its
+    // delete and the tiers written before the failure were all inside the
+    // transaction that rolled back.
+    for (const table of MAGIC_TABLES) {
+      expect(db.writtenTiers(table)).toEqual([1]);
+      expect(db.previousTiers(table)).toEqual([2, 3, 4, 5, GRADED_TIER]);
+    }
     for (const table of ["pokemon_price_summaries", "pokemon_summary_by_source", "pokemon_sealed_price_summaries"]) {
-      expect(db.rows(table)).not.toContain("previous run");
+      expect(db.rows(table)).not.toContain(PREVIOUS);
       expect(db.rows(table).length).toBeGreaterThan(0);
     }
 
@@ -187,25 +284,26 @@ describe("runParts", () => {
     };
     const results = await runParts(db, ALL_PARTS, db.now, () => undefined);
 
-    expect(results.map((result) => result.status)).toEqual(["ok", "failed", "failed"]);
-    expect(db.rows("mtg_price_summaries")).toEqual(["previous run"]);
-    expect(db.rows("pokemon_sealed_price_summaries")).toEqual(["previous run"]);
+    expect(results.map((result) => result.status)).toEqual(["ok", "ok", "failed", "failed"]);
+    expect(db.previousTiers("mtg_price_summaries")).toEqual([2, 3, 4, 5, GRADED_TIER]);
+    expect(db.table("pokemon_sealed_price_summaries")).toEqual(previousRows("pokemon_sealed_price_summaries"));
   });
 
   it("skips a part another run is already rebuilding instead of waiting for it", async () => {
     const db = new FakeDatabase();
-    db.lockedParts.add("mtg");
+    db.lockedParts.add("mtg_nm");
     const results = await runParts(db, ALL_PARTS, db.now, () => undefined);
 
     expect(results.map((result) => [result.part, result.status])).toEqual([
       ["pokemon", "ok"],
-      ["mtg", "busy"],
+      ["mtg_nm", "busy"],
+      ["mtg_other", "ok"],
       ["pokemon_sealed", "ok"],
     ]);
-    expect(db.statements).not.toContain("DELETE mtg_price_summaries");
-    const lock = db.statements.indexOf("lock mtg");
+    expect(db.statements).not.toContain("DELETE mtg_price_summaries WHERE tier = 1");
+    const lock = db.statements.indexOf("lock mtg_nm");
     expect(db.statements[lock + 1]).toBe("ROLLBACK");
-    expect(db.rows("mtg_price_summaries")).toEqual(["previous run"]);
+    expect(db.previousTiers("mtg_price_summaries")).toEqual([1]);
   });
 });
 
@@ -279,7 +377,7 @@ describe("card parts", () => {
       }
     }
     const db = new RecordingDatabase();
-    await runParts(db, ["pokemon", "mtg"], db.now, () => undefined);
+    await runParts(db, ["pokemon", "mtg_nm", "mtg_other"], db.now, () => undefined);
     const inserts = db.texts.filter((text) => /INSERT INTO (pokemon|mtg)_price_summaries/.test(text));
     expect(inserts).toHaveLength(2 * (TIERS.length + 1));
     for (const text of inserts) {
@@ -329,7 +427,7 @@ describe("handleRequest", () => {
         { part: "pokemon_sealed", status: "ok", seconds: 3, rows: { summaries: 2, by_source: 2 } },
       ],
     });
-    expect(db.statements).not.toContain("lock mtg");
+    expect(db.statements.filter((statement) => statement.startsWith("lock mtg"))).toEqual([]);
 
     // Every line the caller read is in the logs too.
     expect(logs).toEqual(text.split("\n").filter((line) => line !== ""));
@@ -344,16 +442,18 @@ describe("handleRequest", () => {
 
   it("reports a failed part in the final line without stopping the others", async () => {
     const db = new FakeDatabase();
-    db.failOn = (statement) => statement === "DELETE mtg_summary_by_source";
+    db.failOn = (statement) => statement === "DELETE mtg_summary_by_source WHERE tier <> 1";
     const { runtime } = testRuntime(db);
     const outcome = readRebuildOutcome(await (await handleRequest(post(""), runtime)).text());
 
     expect(outcome?.success).toBe(false);
-    expect(outcome?.parts.map((part) => part.status)).toEqual(["ok", "failed", "ok"]);
-    expect(db.rows("mtg_price_summaries")).toEqual(["previous run"]);
+    expect(outcome?.parts.map((part) => part.status)).toEqual(["ok", "ok", "failed", "ok"]);
+    expect(db.previousTiers("mtg_price_summaries")).toEqual([2, 3, 4, 5, GRADED_TIER]);
   });
 
-  it("finishes the rebuild after the caller stops reading", async () => {
+  // "mtg" is what callers written before the split send, the Card Browser's
+  // refresh among them: both Magic parts, in this one request.
+  it("finishes the rebuild after the caller stops reading, both Magic parts for mtg", async () => {
     const db = new FakeDatabase();
     const { runtime, background, logs } = testRuntime(db);
     const response = await handleRequest(post('{"games": ["mtg"]}'), runtime);
@@ -364,7 +464,10 @@ describe("handleRequest", () => {
     await Promise.all(background);
 
     expect(db.rows("mtg_price_summaries")).toHaveLength(12);
-    expect(readRebuildOutcome(logs.join("\n"))?.success).toBe(true);
+    expect(db.previousTiers("mtg_price_summaries")).toEqual([]);
+    const outcome = readRebuildOutcome(logs.join("\n"));
+    expect(outcome?.success).toBe(true);
+    expect(outcome?.parts.map((part) => part.part)).toEqual(["mtg_nm", "mtg_other"]);
   });
 
   it("reports every part as failed when it cannot connect", async () => {
@@ -376,7 +479,8 @@ describe("handleRequest", () => {
 
     expect(outcome?.success).toBe(false);
     expect(outcome?.parts).toEqual([
-      { part: "mtg", status: "failed", seconds: 0, error: "Error: no route to database" },
+      { part: "mtg_nm", status: "failed", seconds: 0, error: "Error: no route to database" },
+      { part: "mtg_other", status: "failed", seconds: 0, error: "Error: no route to database" },
     ]);
   });
 });
