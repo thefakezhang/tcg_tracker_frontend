@@ -164,7 +164,31 @@ export interface Connection {
   queryObject(text: string, args?: unknown[]): Promise<QueryResult>;
 }
 
-type CardGame = Exclude<Part, "pokemon_sealed">;
+// A card game, as its tables and compute_price_lanes name it.
+type CardGame = "pokemon" | "mtg";
+type CardPart = Exclude<Part, "pokemon_sealed">;
+
+// The Near Mint condition tier. Magic's Near Mint copies are the largest of
+// its slices, so they are a part of their own.
+const NEAR_MINT_TIER = 1;
+
+// Which rows of its game a card part owns. A part deletes exactly the rows it
+// then writes, so the two Magic parts never touch each other's rows and every
+// row belongs to exactly one part: "near mint" is tier 1, and "the rest" is
+// every other tier and the graded slice (tier -1). tier is part of both tables'
+// primary keys, so it is never NULL.
+interface CardSlice {
+  game: CardGame;
+  // The WHERE clause of the part's DELETE; empty for the whole table.
+  rows: string;
+  tiers: (tier: number) => boolean;
+  graded: boolean;
+}
+const CARD_SLICES: Record<CardPart, CardSlice> = {
+  pokemon: { game: "pokemon", rows: "", tiers: () => true, graded: true },
+  mtg_nm: { game: "mtg", rows: `WHERE tier = ${NEAR_MINT_TIER}`, tiers: (tier) => tier === NEAR_MINT_TIER, graded: false },
+  mtg_other: { game: "mtg", rows: `WHERE tier <> ${NEAR_MINT_TIER}`, tiers: (tier) => tier !== NEAR_MINT_TIER, graded: true },
+};
 
 // Two requests must not rebuild one part at once. The second one's DELETE
 // would wait on the first's row locks for the whole rebuild, and once the first
@@ -174,7 +198,9 @@ type CardGame = Exclude<Part, "pokemon_sealed">;
 // server's own rollback when a connection drops. A request that finds a part
 // already locked skips it ("busy") rather than queueing behind it: the run
 // holding the lock publishes rows at least as fresh, and waiting would spend
-// this request's time limit on nothing.
+// this request's time limit on nothing. The two Magic parts take different
+// locks and may run at once, because they delete and write disjoint rows
+// (CARD_SLICES).
 const PART_LOCK_NAMESPACE = "aggregate-prices";
 
 type Emit = (event: RebuildEvent) => void;
@@ -188,36 +214,39 @@ function secondsSince(start: number, now: Clock): number {
   return Math.round((now() - start) / 100) / 10;
 }
 
-async function deleteAll(conn: Connection, table: string): Promise<number> {
-  const result = await conn.queryObject(`DELETE FROM ${table}`);
+// rows is a WHERE clause from CARD_SLICES, or empty for every row.
+async function deleteRows(conn: Connection, table: string, rows = ""): Promise<number> {
+  const result = await conn.queryObject(rows === "" ? `DELETE FROM ${table}` : `DELETE FROM ${table} ${rows}`);
   return result.rowCount ?? 0;
 }
 
-// A card game: every condition tier, then the graded (PSA) slice, each written
-// to the summaries and to the per-source snapshot.
-async function rebuildCardGame(conn: Connection, game: CardGame, step: Step): Promise<void> {
-  const listingsTable = `${game}_market_listings`;
-  const summariesTable = `${game}_price_summaries`;
-  const bySourceTable = `${game}_summary_by_source`;
+// A card part: its condition tiers, then the graded (PSA) slice if it owns it,
+// each written to the summaries and to the per-source snapshot.
+async function rebuildCardPart(conn: Connection, part: CardPart, step: Step): Promise<void> {
+  const slice = CARD_SLICES[part];
+  const listingsTable = `${slice.game}_market_listings`;
+  const summariesTable = `${slice.game}_price_summaries`;
+  const bySourceTable = `${slice.game}_summary_by_source`;
 
   const tierResult = await conn.queryObject("SELECT DISTINCT tier FROM conditions ORDER BY tier");
-  const tiers = (tierResult.rows as { tier: number }[]).map((r) => r.tier);
+  const tiers = (tierResult.rows as { tier: number }[]).map((r) => r.tier).filter(slice.tiers);
 
   // Both tables are derived data, so the rebuild starts from nothing and a
   // source removed from market_listings stops appearing after this run.
-  await step("delete summaries", () => deleteAll(conn, summariesTable));
-  await step("delete by-source", () => deleteAll(conn, bySourceTable));
+  await step("delete summaries", () => deleteRows(conn, summariesTable, slice.rows));
+  await step("delete by-source", () => deleteRows(conn, bySourceTable, slice.rows));
 
   for (const tier of tiers) {
     await step(`summaries tier ${tier}`, () =>
-      computeAndInsert(conn, game, summariesTable, "non-psa", tier), "summaries");
+      computeAndInsert(conn, slice.game, summariesTable, "non-psa", tier), "summaries");
     await step(`by-source tier ${tier}`, () =>
       insertBySourceCards(conn, listingsTable, bySourceTable, "non-psa", [tier], tier), "by_source");
   }
 
+  if (!slice.graded) return;
   // Graded copies: no tier filter, written at tier -1.
   await step("summaries psa", () =>
-    computeAndInsert(conn, game, summariesTable, "psa", null), "summaries");
+    computeAndInsert(conn, slice.game, summariesTable, "psa", null), "summaries");
   await step("by-source psa", () =>
     insertBySourceCards(conn, listingsTable, bySourceTable, "psa", null, -1), "by_source");
 }
@@ -229,8 +258,8 @@ async function rebuildSealed(conn: Connection, step: Step): Promise<void> {
   const summariesTable = "pokemon_sealed_price_summaries";
   const bySourceTable = "pokemon_sealed_summary_by_source";
 
-  await step("delete summaries", () => deleteAll(conn, summariesTable));
-  await step("delete by-source", () => deleteAll(conn, bySourceTable));
+  await step("delete summaries", () => deleteRows(conn, summariesTable));
+  await step("delete by-source", () => deleteRows(conn, bySourceTable));
   await step("summaries", () => computeAndInsertSealed(conn, listingsTable, summariesTable), "summaries");
   await step("by-source", () => insertBySourceSealed(conn, listingsTable, bySourceTable), "by_source");
 }
@@ -279,7 +308,7 @@ export async function rebuildPart(
     if (part === "pokemon_sealed") {
       await rebuildSealed(conn, step);
     } else {
-      await rebuildCardGame(conn, part, step);
+      await rebuildCardPart(conn, part, step);
     }
 
     await conn.queryObject("COMMIT");

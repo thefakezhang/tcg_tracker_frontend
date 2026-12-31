@@ -1,6 +1,7 @@
 // aggregate-prices rebuilds the Card Browser's precomputed price summaries from
 // market_listings, one part at a time, each part in one transaction. The body
-// names the parts ({"games": ["mtg"]}; {} means every part), and the response
+// names the parts ({"games": ["mtg_nm"]}; "mtg" is both Magic parts and {}
+// is every part), and the response
 // streams one JSON line per finished step and part. docs/aggregate_prices.md
 // has the design; aggregate.ts has the work, and this file only connects it to
 // the edge runtime and the database.
